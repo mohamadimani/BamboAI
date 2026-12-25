@@ -40,6 +40,10 @@ def _read_text_files(directory: Path) -> list[tuple[Path, str]]:
     if not directory.is_dir():
         raise NotADirectoryError(f"Input path is not a directory: {directory}")
     files = sorted(path for path in directory.rglob("*.txt") if path.is_file())
+    # Prefer the new bounded sample while retaining the older partial download
+    # on disk for recovery; do not silently mix both corpus versions.
+    if (directory / "wiki_general_10k.txt").is_file():
+        files = [path for path in files if path.name != "wiki_general_100k.txt"]
     return [(path, path.read_text(encoding="utf-8-sig")) for path in files]
 
 
