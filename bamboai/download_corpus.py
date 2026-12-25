@@ -30,13 +30,13 @@ API_URL = "https://datasets-server.huggingface.co/rows"
 PAGE_SIZE = 100
 REQUEST_DELAY_SECONDS = 1.5
 MAX_RATE_LIMIT_RETRIES = 8
-DEFAULT_ROWS = 100_000
-MAX_ROWS = 100_000
+DEFAULT_ROWS = 10_000
+MAX_ROWS = 10_000
 OUTPUT_DIR = Path(__file__).resolve().parent.parent / "datasets" / "raw" / "fa"
-OUTPUT_FILE = OUTPUT_DIR / "wiki_general_100k.txt"
-METADATA_FILE = OUTPUT_DIR / "wiki_general_100k.metadata.json"
-STATE_FILE = OUTPUT_DIR / "wiki_general_100k.state.json"
-HASH_FILE = OUTPUT_DIR / "wiki_general_100k.sha256"
+OUTPUT_FILE = OUTPUT_DIR / "wiki_general_10k.txt"
+METADATA_FILE = OUTPUT_DIR / "wiki_general_10k.metadata.json"
+STATE_FILE = OUTPUT_DIR / "wiki_general_10k.state.json"
+HASH_FILE = OUTPUT_DIR / "wiki_general_10k.sha256"
 
 
 def fetch_page(offset: int, length: int) -> dict[str, Any]:
@@ -164,6 +164,9 @@ def extract_documents(payload: dict[str, Any]) -> list[str]:
             continue
 
         combined = normalize_persian(f"{title}\n{body}")
+        # Store each article as one logical record so preprocessing can split
+        # at article boundaries rather than leaking paragraphs across splits.
+        combined = re.sub(r"\s+", " ", combined).strip()
         if len(combined) < 120 or combined in seen:
             continue
 
@@ -369,7 +372,7 @@ def main() -> None:
     parser.add_argument(
         "--force",
         action="store_true",
-        help="Delete and restart this 100k sample file.",
+        help="Delete and restart this 10k sample file (the older 100k file is preserved).",
     )
     args = parser.parse_args()
 
