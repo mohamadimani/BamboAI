@@ -1,4 +1,4 @@
-"""Train a small Persian character-level Transformer from scratch."""
+"""Train a small Persian BPE-tokenized Transformer from scratch."""
 
 from __future__ import annotations
 
@@ -9,28 +9,29 @@ from pathlib import Path
 import torch
 from torch import nn
 
-from .tokenizer import CharacterTokenizer
+from .bpe_tokenizer import BPETokenizer
 from .transformer import CharacterTransformer
 
 
 ROOT = Path(__file__).resolve().parent.parent
 DATA_DIR = ROOT / "datasets" / "processed" / "fa"
-MODEL_DIR = ROOT / "models" / "fa_transformer"
+MODEL_DIR = ROOT / "models" / "fa_transformer_bpe"
 
 EPOCHS = 6
-STEPS_PER_EPOCH = 200
+STEPS_PER_EPOCH = 160
 BATCH_SIZE = 8
-BLOCK_SIZE = 96
-D_MODEL = 64
+BLOCK_SIZE = 128
+D_MODEL = 96
 N_HEADS = 4
 N_LAYERS = 2
 DROPOUT = 0.1
 LEARNING_RATE = 0.0015
 VALIDATION_STEPS = 40
+BPE_MERGES = 256
 SEED = 42
 
 
-def _load_ids(path: Path, tokenizer: CharacterTokenizer) -> torch.Tensor:
+def _load_ids(path: Path, tokenizer: BPETokenizer) -> torch.Tensor:
     text = path.read_text(encoding="utf-8")
     ids = tokenizer.encode(text)
     if len(ids) < BLOCK_SIZE + 2:
@@ -94,9 +95,13 @@ def main() -> None:
     train_text = train_path.read_text(encoding="utf-8")
     validation_text = validation_path.read_text(encoding="utf-8")
 
-    # Vocabulary may include characters found only in validation, but no
-    # validation sequences are ever used for gradient updates.
-    tokenizer = CharacterTokenizer.train([train_text, validation_text])
+    print("BamboAI | آموزش Transformer با توکن‌ساز BPE فارسی")
+    print("در حال آموزش توکن‌ساز روی متن آموزش...")
+    tokenizer = BPETokenizer.train(
+        train_text,
+        validation_text=validation_text,
+        num_merges=BPE_MERGES,
+    )
     train_ids = _load_ids(train_path, tokenizer)
     validation_ids = _load_ids(validation_path, tokenizer)
 
@@ -116,11 +121,11 @@ def main() -> None:
     criterion = nn.CrossEntropyLoss()
 
     parameter_count = sum(parameter.numel() for parameter in model.parameters())
-    print("BamboAI | آموزش Transformer فارسی از صفر")
     print("دستگاه: cpu")
-    print(f"اندازه واژگان: {tokenizer.vocab_size}")
-    print(f"کاراکترهای آموزش: {len(train_ids):,}")
-    print(f"کاراکترهای اعتبارسنجی: {len(validation_ids):,}")
+    print(f"اندازه واژگان BPE: {tokenizer.vocab_size}")
+    print(f"تعداد قواعد ادغام BPE: {len(tokenizer.merges)}")
+    print(f"توکن‌های آموزش: {len(train_ids):,}")
+    print(f"توکن‌های اعتبارسنجی: {len(validation_ids):,}")
     print(f"پارامترهای مدل: {parameter_count:,}")
     print(f"لایه‌ها: {N_LAYERS} | سرهای توجه: {N_HEADS}")
     print(f"طول زمینه: {BLOCK_SIZE}")
