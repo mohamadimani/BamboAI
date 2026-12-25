@@ -2,7 +2,7 @@
 
 import unittest
 
-from bamboai.download_corpus import extract_documents, sample_offsets
+from bamboai.download_corpus import (\n    _retry_wait_seconds,\n    extract_documents,\n    sample_offsets,\n)
 
 
 class CorpusDownloadTests(unittest.TestCase):
@@ -16,6 +16,15 @@ class CorpusDownloadTests(unittest.TestCase):
     def test_sample_offsets_reject_invalid_count(self) -> None:
         with self.assertRaises(ValueError):
             sample_offsets(total_rows=10, requested_rows=0)
+
+    def test_retry_wait_uses_retry_after_header(self) -> None:
+        self.assertEqual(_retry_wait_seconds({"Retry-After": "45"}, 1), 45)
+
+    def test_retry_wait_uses_ratelimit_reset_header(self) -> None:
+        self.assertEqual(_retry_wait_seconds({"RateLimit": '"pages";r=0;t=120'}, 1), 120)
+
+    def test_retry_wait_has_conservative_fallback(self) -> None:
+        self.assertEqual(_retry_wait_seconds({}, 1), 300)
 
     def test_extract_documents_keeps_unique_persian_text(self) -> None:
         payload = {
