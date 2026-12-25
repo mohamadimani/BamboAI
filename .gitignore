@@ -9,12 +9,18 @@ __pycache__/
 venv/
 env/
 
+# Local data and model artifacts
+data/
+datasets/
+models/
+checkpoints/
+*.pt
+*.pth
+*.onnx
+
 # Environment variables and secrets
 .env
 .env.*
-
-# Keep the example environment template
-!.env.example
 
 # Test and tooling caches
 .pytest_cache/
