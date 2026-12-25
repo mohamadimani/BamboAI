@@ -18,7 +18,7 @@ DATA_DIR = ROOT / "datasets" / "processed" / "fa"
 MODEL_DIR = ROOT / "models" / "fa_char_gru"
 
 EPOCHS = 12
-STEPS_PER_EPOCH = 40
+STEPS_PER_EPOCH = 120
 BATCH_SIZE = 16
 SEQUENCE_LENGTH = 64
 EMBEDDING_DIM = 32
@@ -118,6 +118,8 @@ def main() -> None:
     print(f"کاراکترهای اعتبارسنجی: {len(validation_ids)}")
     print(f"پارامترهای مدل: {sum(p.numel() for p in model.parameters()):,}")
     print(f"طول دنباله: {sequence_length}")
+    print(f"گام‌های هر دوره: {STEPS_PER_EPOCH}")
+    print(f"کاراکترهای نمونه‌برداری‌شده در کل آموزش: {EPOCHS * STEPS_PER_EPOCH * BATCH_SIZE * sequence_length:,}")
     print("-" * 54)
 
     history: list[dict[str, float | int]] = []
