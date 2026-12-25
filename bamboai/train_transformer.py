@@ -28,7 +28,18 @@ DROPOUT = 0.1
 LEARNING_RATE = 0.0015
 VALIDATION_STEPS = 40
 BPE_MERGES = 256
+BPE_TRAIN_MAX_CHARS = 2_000_000
 SEED = 42
+
+
+def _report_bpe_progress(current: int, total: int, best_count: int) -> None:
+    """Print occasional tokenizer progress without flooding the terminal."""
+    if current == 1 or current % 16 == 0 or current == total:
+        print(
+            f"قواعد BPE: {current}/{total} | "
+            f"فراوانی جفت برتر: {best_count:,}",
+            flush=True,
+        )
 
 
 def _load_ids(path: Path, tokenizer: BPETokenizer) -> torch.Tensor:
@@ -96,12 +107,20 @@ def main() -> None:
     validation_text = validation_path.read_text(encoding="utf-8")
 
     print("BamboAI | آموزش Transformer با توکن‌ساز BPE فارسی")
-    print("در حال آموزش توکن‌ساز روی متن آموزش...")
+    bpe_sample_size = min(len(train_text), BPE_TRAIN_MAX_CHARS)
+    print(
+        f"در حال آموزش توکن‌ساز روی حداکثر {bpe_sample_size:,} "
+        f"کاراکتر از {len(train_text):,} کاراکتر متن آموزش..."
+    )
     tokenizer = BPETokenizer.train(
         train_text,
         validation_text=validation_text,
         num_merges=BPE_MERGES,
+        max_train_chars=BPE_TRAIN_MAX_CHARS,
+        progress_callback=_report_bpe_progress,
     )
+    print("ساخت توکن‌ساز تمام شد؛ متن کامل برای آموزش مدل رمزگذاری می‌شود.", flush=True)
+
     train_ids = _load_ids(train_path, tokenizer)
     validation_ids = _load_ids(validation_path, tokenizer)
 
