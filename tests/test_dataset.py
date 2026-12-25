@@ -4,13 +4,29 @@ import tempfile
 import unittest
 from pathlib import Path
 
-from bamboai.dataset import normalize_persian, prepare_corpus
+from bamboai.dataset import clean_wikipedia_text, normalize_persian, prepare_corpus
 
 
 class DatasetTests(unittest.TestCase):
     def test_normalize_arabic_variants_and_whitespace(self) -> None:
         text = "  سلام   كِتاب  \n\n\n دنيا  "
         self.assertEqual(normalize_persian(text), "سلام کتاب\n\nدنیا")
+
+    def test_clean_wikipedia_markup(self) -> None:
+        raw = (
+            "== عنوان ==\n"
+            "متن [[پیوند|فارسی]] و {{جعبه|اطلاعات}} "
+            "<ref>منبع</ref>\n"
+            "{| class='wikitable'\n|-\n| داده جدول\n|}\n"
+            "[[رده:آزمایش]]"
+        )
+        cleaned = clean_wikipedia_text(raw)
+        self.assertIn("عنوان", cleaned)
+        self.assertIn("فارسی", cleaned)
+        self.assertNotIn("جعبه", cleaned)
+        self.assertNotIn("منبع", cleaned)
+        self.assertNotIn("داده جدول", cleaned)
+        self.assertNotIn("رده", cleaned)
 
     def test_prepare_corpus_creates_splits_and_stats(self) -> None:
         with tempfile.TemporaryDirectory() as temp_dir:
