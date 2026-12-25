@@ -10,7 +10,7 @@ from threading import Lock
 from typing import Any
 from urllib.parse import urlparse
 
-from .generate import generate_continuation, load_model
+from .transformer_runtime import generate_continuation, load_model
 from .memory import LocalMemory
 
 
@@ -176,7 +176,7 @@ def main() -> None:
     url = f"http://{HOST}:{PORT}"
     print("BamboAI Chat آماده است.")
     print(f"آدرس: {url}")
-    print("مدل محلی هنگام اولین پیام بارگذاری می‌شود.")
+    print("مدل Transformer محلی هنگام اولین پیام بارگذاری می‌شود.")
     print("برای توقف سرور، Ctrl + C را بزن.")
 
     try:
