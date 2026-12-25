@@ -1,2 +1,2 @@
-openai
-python-dotenv
+# Milestone 0 uses only the Python standard library.
+# Local ML dependencies will be added after hardware and version checks.
