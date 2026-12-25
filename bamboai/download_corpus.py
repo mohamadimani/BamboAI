@@ -9,8 +9,9 @@ from __future__ import annotations
 import argparse
 import hashlib
 import json
-from email.utils import parsedate_to_datetime
 import math
+import re
+from email.utils import parsedate_to_datetime
 import time
 from datetime import datetime, timezone
 from pathlib import Path
@@ -118,7 +119,7 @@ def _retry_wait_seconds(headers: Any, retry_number: int) -> int:
     # Hugging Face documents five-minute request windows. Its RateLimit
     # header can specify the exact seconds to reset, e.g. t=300.
     rate_limit = headers.get("RateLimit", "")
-    match = __import__("re").search(r"(?:^|[; ,])t=(\\d+)", rate_limit)
+    match = re.search(r"(?:^|[; ,])t=(\d+)", rate_limit)
     if match:
         return max(1, min(int(match.group(1)), 1800))
 
