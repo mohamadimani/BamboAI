@@ -1,7 +1,6 @@
 """A compact byte-free BPE tokenizer for Persian text.
 
-This implementation learns merges from local training text and preserves spaces
-and punctuation by pre-tokenizing into whitespace and non-whitespace runs.
+This implementation learns merges from local training text and preserves spaces and punctuation while attaching a leading space to each word.
 """
 
 from __future__ import annotations
@@ -89,7 +88,7 @@ class BPETokenizer:
 
         # Include validation-only characters in the alphabet without learning
         # merge frequencies from validation sequences.
-        alphabet = set(train_text)
+        alphabet = set(_normalize(train_text))
         alphabet.update(_normalize(validation_text))
         characters = sorted(alphabet)
 
