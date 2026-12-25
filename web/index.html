@@ -1,0 +1,174 @@
+<!doctype html>
+<html lang="fa" dir="rtl">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="theme-color" content="#10151d">
+  <title>BamboAI | گفت‌وگوی محلی</title>
+  <style>
+    :root {
+      color-scheme: dark;
+      font-family: Tahoma, "Segoe UI", sans-serif;
+      background: #10151d;
+      color: #eef2f7;
+    }
+    * { box-sizing: border-box; }
+    body { margin: 0; min-height: 100vh; background: #10151d; }
+    button, textarea { font: inherit; }
+    .app { min-height: 100vh; display: flex; flex-direction: column; }
+    header {
+      height: 72px; display: flex; align-items: center; justify-content: space-between;
+      padding: 0 28px; border-bottom: 1px solid #26303d; background: #151c26;
+    }
+    .brand { display: flex; align-items: center; gap: 12px; }
+    .logo {
+      width: 38px; height: 38px; display: grid; place-items: center; border-radius: 12px;
+      color: #10151d; background: #9bd6b2; font-weight: 800; font-size: 19px;
+    }
+    .brand-name { font-size: 17px; font-weight: 700; direction: ltr; }
+    .brand-sub { margin-top: 4px; color: #94a1b2; font-size: 12px; }
+    .local-status { display: flex; align-items: center; gap: 8px; color: #aeb9c7; font-size: 12px; }
+    .dot { width: 8px; height: 8px; border-radius: 50%; background: #78cf9d; }
+    main { flex: 1; width: min(900px, 100%); margin: 0 auto; padding: 32px 22px 18px; display: flex; flex-direction: column; }
+    .intro { text-align: center; padding: 14px 0 28px; }
+    .intro h1 { margin: 0 0 10px; font-size: 23px; font-weight: 700; }
+    .intro p { margin: 0; color: #94a1b2; font-size: 13px; line-height: 1.9; }
+    .messages { flex: 1; min-height: 260px; display: flex; flex-direction: column; gap: 16px; padding: 8px 0 20px; }
+    .message { max-width: min(78%, 680px); border: 1px solid #2a3544; border-radius: 17px; padding: 13px 16px; line-height: 1.95; white-space: pre-wrap; overflow-wrap: anywhere; }
+    .message.user { align-self: flex-start; background: #253345; border-color: #35475d; }
+    .message.assistant { align-self: flex-end; background: #19242a; border-color: #2b4038; }
+    .message-label { display: block; margin-bottom: 5px; color: #9bd6b2; font-size: 11px; font-weight: 700; }
+    .composer-wrap { position: sticky; bottom: 0; padding: 12px 0 4px; background: linear-gradient(180deg, rgba(16,21,29,0), #10151d 20%); }
+    .composer { display: flex; align-items: flex-end; gap: 10px; padding: 10px; border: 1px solid #344152; border-radius: 18px; background: #1a232f; box-shadow: 0 12px 35px #0003; }
+    textarea { flex: 1; resize: none; min-height: 48px; max-height: 160px; padding: 13px 10px; border: 0; outline: 0; color: #eef2f7; background: transparent; line-height: 1.8; direction: rtl; }
+    textarea::placeholder { color: #7f8b9b; }
+    button { min-width: 88px; height: 46px; border: 0; border-radius: 12px; background: #9bd6b2; color: #102019; font-weight: 700; cursor: pointer; }
+    button:disabled { opacity: .55; cursor: wait; }
+    .hint { padding-top: 9px; color: #758293; text-align: center; font-size: 11px; }
+    .error { color: #ff9a9a; font-size: 12px; min-height: 18px; padding: 0 4px 5px; }
+    @media (max-width: 600px) {
+      header { height: 64px; padding: 0 16px; }
+      main { padding: 20px 14px 12px; }
+      .intro h1 { font-size: 20px; }
+      .message { max-width: 92%; }
+      .local-status { font-size: 11px; }
+      button { min-width: 70px; }
+    }
+  </style>
+</head>
+<body>
+  <div class="app">
+    <header>
+      <div class="brand">
+        <div class="logo">B</div>
+        <div>
+          <div class="brand-name">BamboAI</div>
+          <div class="brand-sub">محیط گفت‌وگوی محلی</div>
+        </div>
+      </div>
+      <div class="local-status"><span class="dot"></span> فقط روی همین دستگاه</div>
+    </header>
+
+    <main>
+      <section class="intro">
+        <h1>گفت‌وگو با BamboAI</h1>
+        <p>رابط فارسی آماده است. پیام‌ها روی سیستم خودت ذخیره می‌شوند.<br>موتور هوشمند هنوز در حال توسعه است.</p>
+      </section>
+
+      <section id="messages" class="messages" aria-live="polite">
+        <div class="message assistant">
+          <span class="message-label">BamboAI</span>
+          سلام! این محیط گفت‌وگوی محلی پروژه است. می‌توانی پیام بفرستی؛ فعلاً پیام‌ها ذخیره می‌شوند و در مرحله بعد موتور هوشمند را به این محیط متصل می‌کنیم.
+        </div>
+      </section>
+
+      <div class="composer-wrap">
+        <div id="error" class="error" role="status"></div>
+        <form id="chat-form" class="composer">
+          <textarea id="message-input" rows="1" placeholder="پیامت را اینجا بنویس..." aria-label="متن پیام"></textarea>
+          <button id="send-button" type="submit">ارسال</button>
+        </form>
+        <div class="hint">Enter برای ارسال · Shift + Enter برای خط جدید</div>
+      </div>
+    </main>
+  </div>
+
+  <script>
+    const messagesEl = document.getElementById("messages");
+    const form = document.getElementById("chat-form");
+    const input = document.getElementById("message-input");
+    const sendButton = document.getElementById("send-button");
+    const errorEl = document.getElementById("error");
+
+    function addMessage(role, content) {
+      const bubble = document.createElement("div");
+      bubble.className = "message " + (role === "user" ? "user" : "assistant");
+      const label = document.createElement("span");
+      label.className = "message-label";
+      label.textContent = role === "user" ? "شما" : "BamboAI";
+      const text = document.createElement("div");
+      text.textContent = content;
+      bubble.append(label, text);
+      messagesEl.appendChild(bubble);
+      messagesEl.scrollTop = messagesEl.scrollHeight;
+      window.scrollTo({ top: document.body.scrollHeight, behavior: "smooth" });
+    }
+
+    async function loadHistory() {
+      try {
+        const response = await fetch("/api/history");
+        if (!response.ok) throw new Error("بارگذاری تاریخچه انجام نشد.");
+        const data = await response.json();
+        if (data.messages && data.messages.length) {
+          messagesEl.innerHTML = "";
+          for (const item of data.messages) addMessage(item.role, item.content);
+        }
+      } catch (error) {
+        errorEl.textContent = error.message || "خطا در اتصال به سرور محلی.";
+      }
+    }
+
+    form.addEventListener("submit", async (event) => {
+      event.preventDefault();
+      const content = input.value.trim();
+      if (!content || sendButton.disabled) return;
+
+      errorEl.textContent = "";
+      addMessage("user", content);
+      input.value = "";
+      input.style.height = "auto";
+      sendButton.disabled = true;
+
+      try {
+        const response = await fetch("/api/message", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ content })
+        });
+        const data = await response.json();
+        if (!response.ok) throw new Error(data.error || "ذخیره پیام انجام نشد.");
+        addMessage("assistant", data.notice);
+      } catch (error) {
+        errorEl.textContent = error.message || "خطا در اتصال به سرور محلی.";
+      } finally {
+        sendButton.disabled = false;
+        input.focus();
+      }
+    });
+
+    input.addEventListener("keydown", (event) => {
+      if (event.key === "Enter" && !event.shiftKey) {
+        event.preventDefault();
+        form.requestSubmit();
+      }
+    });
+
+    input.addEventListener("input", () => {
+      input.style.height = "auto";
+      input.style.height = Math.min(input.scrollHeight, 160) + "px";
+    });
+
+    loadHistory();
+  </script>
+</body>
+</html>
