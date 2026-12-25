@@ -17,8 +17,8 @@ ROOT = Path(__file__).resolve().parent.parent
 DATA_DIR = ROOT / "datasets" / "processed" / "fa"
 MODEL_DIR = ROOT / "models" / "fa_transformer_bpe"
 
-EPOCHS = 6
-STEPS_PER_EPOCH = 160
+EPOCHS = 10
+STEPS_PER_EPOCH = 200
 BATCH_SIZE = 8
 BLOCK_SIZE = 128
 D_MODEL = 96
@@ -27,7 +27,7 @@ N_LAYERS = 2
 DROPOUT = 0.1
 LEARNING_RATE = 0.0015
 VALIDATION_STEPS = 40
-BPE_MERGES = 256
+BPE_MERGES = 1024
 SEED = 42
 
 
