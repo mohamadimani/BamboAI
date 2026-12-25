@@ -9,6 +9,7 @@ from __future__ import annotations
 import argparse
 import hashlib
 import json
+from email.utils import parsedate_to_datetime
 import math
 import time
 from datetime import datetime, timezone
@@ -26,6 +27,8 @@ CONFIG = "wiki_general"
 SPLIT = "train"
 API_URL = "https://datasets-server.huggingface.co/rows"
 PAGE_SIZE = 100
+REQUEST_DELAY_SECONDS = 1.5
+MAX_RATE_LIMIT_RETRIES = 8
 DEFAULT_ROWS = 100_000
 MAX_ROWS = 100_000
 OUTPUT_DIR = Path(__file__).resolve().parent.parent / "datasets" / "raw" / "fa"
@@ -55,19 +58,72 @@ def fetch_page(offset: int, length: int) -> dict[str, Any]:
     )
 
     last_error: Exception | None = None
-    for attempt in range(5):
+    rate_limit_retries = 0
+    transient_retries = 0
+
+    while True:
         try:
             with urlopen(request, timeout=90) as response:
                 payload = json.loads(response.read().decode("utf-8"))
             if "rows" not in payload or "num_rows_total" not in payload:
                 raise RuntimeError(f"Unexpected dataset response: {payload}")
             return payload
-        except (HTTPError, URLError, TimeoutError, json.JSONDecodeError) as exc:
+        except HTTPError as exc:
             last_error = exc
-            if attempt < 4:
-                time.sleep(min(2 ** attempt, 16))
+            if exc.code == 429:
+                rate_limit_retries += 1
+                if rate_limit_retries > MAX_RATE_LIMIT_RETRIES:
+                    raise RuntimeError(
+                        "The dataset server is still rate-limiting requests. "
+                        "Progress is saved; wait a while and rerun with --resume."
+                    ) from exc
+
+                wait_seconds = _retry_wait_seconds(exc.headers, rate_limit_retries)
+                print(
+                    f"محدودیت درخواست (429). "
+                    f"{wait_seconds} ثانیه صبر می‌کنیم؛ سپس خودکار ادامه می‌دهیم.",
+                    flush=True,
+                )
+                time.sleep(wait_seconds)
+                continue
+
+            transient_retries += 1
+            if transient_retries > 5:
+                break
+            time.sleep(min(2 ** transient_retries, 30))
+        except (URLError, TimeoutError, json.JSONDecodeError) as exc:
+            last_error = exc
+            transient_retries += 1
+            if transient_retries > 5:
+                break
+            time.sleep(min(2 ** transient_retries, 30))
 
     raise RuntimeError(f"Could not download dataset rows: {last_error}")
+
+
+def _retry_wait_seconds(headers: Any, retry_number: int) -> int:
+    """Honor provider rate-limit headers, with conservative fallback waits."""
+    retry_after = headers.get("Retry-After")
+    if retry_after:
+        try:
+            return max(1, min(int(float(retry_after)), 1800))
+        except (TypeError, ValueError):
+            try:
+                retry_at = parsedate_to_datetime(retry_after)
+                now = datetime.now(retry_at.tzinfo or timezone.utc)
+                return max(1, min(int((retry_at - now).total_seconds()), 1800))
+            except (TypeError, ValueError, OverflowError):
+                pass
+
+    # Hugging Face documents five-minute request windows. Its RateLimit
+    # header can specify the exact seconds to reset, e.g. t=300.
+    rate_limit = headers.get("RateLimit", "")
+    match = __import__("re").search(r"(?:^|[; ,])t=(\\d+)", rate_limit)
+    if match:
+        return max(1, min(int(match.group(1)), 1800))
+
+    # If the server omits reset headers, back off conservatively.
+    return min(300 * (2 ** (retry_number - 1)), 1800)
 
 
 def sample_offsets(total_rows: int, requested_rows: int) -> list[tuple[int, int]]:
@@ -261,7 +317,7 @@ def download_sample(
             )
 
         # Be gentle with the public dataset viewer.
-        time.sleep(0.1)
+        time.sleep(REQUEST_DELAY_SECONDS)
 
     state["completed"] = True
     state["completed_at_utc"] = datetime.now(timezone.utc).isoformat()
