@@ -38,6 +38,25 @@ class BPETokenizerTests(unittest.TestCase):
         )
         self.assertNotIn(tokenizer.unk_id, tokenizer.encode("ژ"))
 
+    def test_bounded_sample_keeps_full_alphabet_and_reports_progress(self) -> None:
+        progress: list[tuple[int, int, int]] = []
+        tokenizer = BPETokenizer.train(
+            "سلام سلام ژ",
+            num_merges=3,
+            max_train_chars=10,
+            progress_callback=lambda current, total, count: progress.append(
+                (current, total, count)
+            ),
+        )
+
+        self.assertEqual(tokenizer.decode(tokenizer.encode("ژ")), "ژ")
+        self.assertTrue(progress)
+        self.assertEqual(progress[0][0:2], (1, 3))
+
+    def test_rejects_non_positive_bpe_sample_size(self) -> None:
+        with self.assertRaises(ValueError):
+            BPETokenizer.train("سلام سلام", max_train_chars=0)
+
     def test_save_and_load(self) -> None:
         with tempfile.TemporaryDirectory() as temp_dir:
             path = Path(temp_dir) / "tokenizer.json"
