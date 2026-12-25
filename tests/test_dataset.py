@@ -10,7 +10,7 @@ from bamboai.dataset import normalize_persian, prepare_corpus
 class DatasetTests(unittest.TestCase):
     def test_normalize_arabic_variants_and_whitespace(self) -> None:
         text = "  سلام   كِتاب  \n\n\n دنيا  "
-        self.assertEqual(normalize_persian(text), "سلام کتاب\n\nدنيا")
+        self.assertEqual(normalize_persian(text), "سلام کتاب\n\nدنیا")
 
     def test_prepare_corpus_creates_splits_and_stats(self) -> None:
         with tempfile.TemporaryDirectory() as temp_dir:
