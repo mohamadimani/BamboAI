@@ -11,12 +11,12 @@ BamboAI is a **local-first AI project** built step by step: first the agent infr
 
 ## Current milestone
 
-**Milestone 2 — First tiny Persian language model**
+**Milestone 3 — Small Persian Transformer from scratch**
 - Character-level tokenizer and Persian text preparation.
-- A small GRU neural language model implemented in PyTorch.
-- CPU-first training script with train/validation loss reporting.
-- Local checkpoints and tokenizer files (kept out of Git).
-- This first model is an educational next-character prediction experiment, not yet a conversational assistant.
+- A compact decoder-only Transformer with causal self-attention.
+- CPU-first pretraining on local Persian text.
+- Best-validation checkpoint selection and local inference.
+- The Transformer is still a next-character language model, not yet a question-answering assistant. Supervised Persian instruction fine-tuning is a separate next milestone.
 
 ## Hardware target
 
@@ -47,16 +47,32 @@ python -m bamboai.prepare_data
 
 This creates `datasets/processed/fa/train.txt` and `validation.txt`.
 
-## Train the first model
+## Train the small Transformer
 
 ```powershell
-python -m bamboai.train
+python -m bamboai.train_transformer
 ```
 
-The training script saves local artifacts under `models/fa_char_gru/`:
+The new decoder-only Transformer is trained from random initialization on the local Persian corpus. It uses causal self-attention to predict the next character. The GRU experiment remains available as a baseline through `python -m bamboai.train`.
+
+Transformer artifacts are saved under `models/fa_transformer/`:
 - `model.pt` — model weights and configuration
 - `tokenizer.json` — character vocabulary
-- `training_history.json` — training and validation loss by epoch
+- `training_history.json` — training and validation loss
+
+To test generation in the terminal:
+
+```powershell
+python -m bamboai.generate_transformer
+```
+
+To use the Transformer in the Persian browser chat:
+
+```powershell
+python -m bamboai.web
+```
+
+The first Transformer is still a text-continuation model. It does not yet understand instructions or reliably answer questions. The next development phase is to build a reviewed Persian question/answer dataset and add supervised fine-tuning, without using external AI APIs.
 
 The `datasets/` and `models/` directories are ignored by Git. Training data and model checkpoints remain on your computer.
 
@@ -75,17 +91,22 @@ BamboAI/
 │   ├── cli.py
 │   ├── dataset.py
 │   ├── memory.py
-│   ├── model.py
+│   ├── model.py                 # GRU baseline
+│   ├── transformer.py           # Decoder-only Transformer
+│   ├── transformer_runtime.py
 │   ├── prepare_data.py
 │   ├── tokenizer.py
-│   ├── train.py
-│   └── web.py
+│   ├── train.py                  # GRU baseline training
+│   ├── train_transformer.py
+│   ├── generate_transformer.py
+│   └── web.py                    # Browser chat uses Transformer
 ├── corpus/
 │   └── fa_seed.txt
 ├── tests/
 │   ├── test_dataset.py
 │   ├── test_memory.py
 │   ├── test_model.py
+│   ├── test_transformer.py
 │   └── test_tokenizer.py
 ├── datasets/              # Local raw and processed data; ignored by Git
 ├── models/                # Local checkpoints; ignored by Git
@@ -94,10 +115,10 @@ BamboAI/
 ```
 
 ## Roadmap
-1. Persian dataset preparation and tokenizer.
-2. Train and evaluate the tiny local language model.
-3. Improve the dataset and model architecture.
-4. Connect local inference to the chat interface.
-5. Build agent planning and local tools without hosted services.
+1. Persian text corpus and tokenizer.
+2. Small Transformer pretraining on local text.
+3. Build a reviewed Persian instruction/question-answer dataset.
+4. Supervised fine-tuning and evaluation for instruction following.
+5. Improve memory, tools and local agent behavior without hosted services.
 
 The goal is to understand and own each core component. BamboAI is not expected to match large commercial language models on this hardware.
