@@ -2,7 +2,11 @@
 
 import unittest
 
-from bamboai.download_corpus import (\n    _retry_wait_seconds,\n    extract_documents,\n    sample_offsets,\n)
+from bamboai.download_corpus import (
+    _retry_wait_seconds,
+    extract_documents,
+    sample_offsets,
+)
 
 
 class CorpusDownloadTests(unittest.TestCase):
@@ -38,7 +42,7 @@ class CorpusDownloadTests(unittest.TestCase):
         docs = extract_documents(payload)
         self.assertEqual(len(docs), 1)
         self.assertIn("عنوان اول", docs[0])
-        self.assertNotIn("\\n", docs[0])
+        self.assertNotIn("\n", docs[0])
 
 
 if __name__ == "__main__":
