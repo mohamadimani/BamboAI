@@ -32,75 +32,85 @@ The first model experiments are deliberately small and CPU-first.
 
 Install the CPU build of PyTorch and NumPy:
 
-```powershell
+\`\`\`powershell
 python -m pip install numpy
 python -m pip install torch --index-url https://download.pytorch.org/whl/cpu
-```
+\`\`\`
 
 ## Prepare the Persian dataset
 
-The initial Wikipedia sample is limited to 10,000 documents to keep the first experiment manageable. Download it with `python -m bamboai.download_corpus` (use `--resume` to continue an interrupted run). The older partial 100k sample is preserved but excluded when the 10k sample exists.
+The initial Wikipedia sample is limited to 10,000 documents to keep the first experiment manageable. Download it with \`python -m bamboai.download_corpus\` (use \`--resume\` to continue an interrupted run). The older partial 100k sample is preserved but excluded when the 10k sample exists.
 
-Place additional UTF-8 .txt files in `datasets/raw/fa/`, then run:
+Place additional UTF-8 .txt files in \`datasets/raw/fa/\`, then run:
 
-```powershell
+\`\`\`powershell
 python -m bamboai.prepare_data
-```
+\`\`\`
 
-This creates `datasets/processed/fa/train.txt` and `validation.txt`. Documents are shuffled before splitting, using a fixed seed of 42 for reproducibility. Pass `--split-seed N` to choose another seed.
+This creates \`datasets/processed/fa/train.txt\` and \`validation.txt\`. Documents are shuffled before splitting, using a fixed seed of 42 for reproducibility. Pass \`--split-seed N\` to choose another seed.
 
 ## Train the BPE Transformer
 
-```powershell
+\`\`\`powershell
 python -m bamboai.train_transformer
-```
+\`\`\`
 
-The training command first learns 256 BPE merge rules from the local training split, then trains a small decoder-only Transformer from random initialization. It uses causal self-attention to predict the next subword token. The GRU and character-tokenized Transformer experiments remain available as baselines.
+The tokenizer learns 256 BPE merge rules from a deterministic sample of up to 2 million characters, selected across the full training split. Its base alphabet still includes characters from the complete training and validation splits. The Transformer itself is then trained on the full training split, not just the tokenizer sample. Progress is printed periodically during BPE construction.
 
-The BPE Transformer artifacts are saved under `models/fa_transformer_bpe/`:
-- `model.pt` — model weights and configuration
-- `tokenizer.json` — BPE vocabulary and merge rules
-- `training_history.json` — training and validation loss
+The training command then trains a small decoder-only Transformer from random initialization. It uses causal self-attention to predict the next subword token. The GRU and character-tokenized Transformer experiments remain available as baselines.
+
+The BPE Transformer artifacts are saved under \`models/fa_transformer_bpe/\`:
+- \`model.pt\` — model weights and configuration
+- \`tokenizer.json\` — BPE vocabulary and merge rules
+- \`training_history.json\` — training and validation loss
 
 To run a deterministic evaluation over the full validation split and save loss, perplexity and next-token accuracy:
 
-```powershell
+\`\`\`powershell
 python -m bamboai.evaluate_transformer
-```
+\`\`\`
 
-The report is saved to `models/fa_transformer_bpe/evaluation.json`. This is a more repeatable language-model metric than judging a few generated samples.
+The report is saved to \`models/fa_transformer_bpe/evaluation.json\`. This is a more repeatable language-model metric than judging a few generated samples.
 
 To compare the neural model with a simple statistical baseline using the same BPE vocabulary and validation split, run:
 
-```powershell
+\`\`\`powershell
 python -m bamboai.evaluate_bigram
-```
+\`\`\`
 
-The bigram baseline report is saved to `models/fa_transformer_bpe/bigram_baseline.json`. The Transformer should be compared against this score before increasing model size.
+The bigram baseline report is saved to \`models/fa_transformer_bpe/bigram_baseline.json\`. The Transformer should be compared against this score before increasing model size.
 
 To test generation in the terminal:
 
-```powershell
+\`\`\`powershell
 python -m bamboai.generate_transformer
-```
+\`\`\`
 
 To use the BPE Transformer in the Persian browser chat:
 
-```powershell
+\`\`\`powershell
 python -m bamboai.web
-```
+\`\`\`
 
 The BPE Transformer is still a text-continuation model. It does not yet understand instructions or reliably answer questions. A separate, reviewed Persian question/answer dataset and supervised fine-tuning stage are required for instruction following.
 
 ## Run tests
 
-```powershell
-python -m unittest discover -s tests -v
-```
+Install the test runner once:
+
+\`\`\`powershell
+python -m pip install pytest
+\`\`\`
+
+Run the test suite:
+
+\`\`\`powershell
+python -m pytest
+\`\`\`
 
 ## Project structure
 
-```text
+\`\`\`text
 BamboAI/
 ├── bamboai/
 │   ├── __init__.py
@@ -133,7 +143,7 @@ BamboAI/
 ├── models/                # Local checkpoints; ignored by Git
 ├── main.py
 └── requirements.txt
-```
+\`\`\`
 
 ## Roadmap
 1. Improve the Persian text corpus and tokenizer.
