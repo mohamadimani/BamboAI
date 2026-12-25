@@ -39,6 +39,8 @@ python -m pip install torch --index-url https://download.pytorch.org/whl/cpu
 
 ## Prepare the Persian dataset
 
+The initial Wikipedia sample is limited to 10,000 documents to keep the first experiment manageable. Download it with `python -m bamboai.download_corpus` (use `--resume` to continue an interrupted run). The older partial 100k sample is preserved but excluded when the 10k sample exists.
+
 Place additional UTF-8 .txt files in `datasets/raw/fa/`, then run:
 
 ```powershell
