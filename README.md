@@ -60,7 +60,7 @@ The BPE Transformer artifacts are saved under `models/fa_transformer_bpe/`:
 - `tokenizer.json` — BPE vocabulary and merge rules
 - `training_history.json` — training and validation loss
 
-To test generation in the terminal:
+To run a deterministic evaluation over the full validation split and save loss, perplexity and next-token accuracy:\n\n```powershell\npython -m bamboai.evaluate_transformer\n```\n\nThe report is saved to `models/fa_transformer_bpe/evaluation.json`. This is a more repeatable language-model metric than judging a few generated samples.\n\nTo test generation in the terminal:
 
 ```powershell
 python -m bamboai.generate_transformer
