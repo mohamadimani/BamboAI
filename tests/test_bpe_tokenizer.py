@@ -1,0 +1,53 @@
+"""Tests for BamboAI's local BPE tokenizer."""
+
+import tempfile
+import unittest
+from pathlib import Path
+
+from bamboai.bpe_tokenizer import BPETokenizer
+
+
+class BPETokenizerTests(unittest.TestCase):
+    def setUp(self) -> None:
+        self.text = (
+            "هوش مصنوعی هوش مصنوعی یادگیری ماشین یادگیری ماشین "
+            "شبکه عصبی شبکه عصبی"
+        )
+        self.tokenizer = BPETokenizer.train(self.text, num_merges=30)
+
+    def test_round_trip(self) -> None:
+        encoded = self.tokenizer.encode(self.text)
+        self.assertEqual(self.tokenizer.decode(encoded), self.text)
+
+    def test_merges_reduce_token_count(self) -> None:
+        plain_characters = len(self.text)
+        encoded = self.tokenizer.encode(self.text)
+        self.assertLess(len(encoded), plain_characters)
+
+    def test_validation_text_does_not_train_merges_but_adds_characters(self) -> None:
+        tokenizer = BPETokenizer.train(
+            "سلام سلام سلام",
+            validation_text="ژ",
+            num_merges=10,
+        )
+        self.assertNotIn(tokenizer.unk_id, tokenizer.encode("ژ"))
+
+    def test_save_and_load(self) -> None:
+        with tempfile.TemporaryDirectory() as temp_dir:
+            path = Path(temp_dir) / "tokenizer.json"
+            self.tokenizer.save(path)
+            loaded = BPETokenizer.load(path)
+            self.assertEqual(
+                loaded.decode(loaded.encode(self.text)),
+                self.text,
+            )
+            self.assertEqual(loaded.vocabulary, self.tokenizer.vocabulary)
+            self.assertEqual(loaded.merges, self.tokenizer.merges)
+
+    def test_rejects_bad_merge_count(self) -> None:
+        with self.assertRaises(ValueError):
+            BPETokenizer.train("سلام", num_merges=5000)
+
+
+if __name__ == "__main__":
+    unittest.main()
