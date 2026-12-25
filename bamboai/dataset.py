@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import html
 import json
+import random
 import re
 import unicodedata
 from pathlib import Path
@@ -32,7 +33,6 @@ def normalize_persian(text: str) -> str:
     if current_lines:
         paragraphs.append(" ".join(current_lines))
     return "\n\n".join(paragraphs)
-
 
 
 def _remove_nested_markup(text: str, opening: str, closing: str) -> str:
@@ -104,23 +104,31 @@ def _read_text_files(directory: Path) -> list[tuple[Path, str]]:
     return [(path, path.read_text(encoding="utf-8-sig")) for path in files]
 
 
-def _split_paragraphs(paragraphs: list[str], validation_ratio: float) -> tuple[str, str]:
+def _split_paragraphs(
+    paragraphs: list[str],
+    validation_ratio: float,
+    seed: int = 42,
+) -> tuple[str, str]:
+    """Shuffle documents reproducibly, then split by approximate character count."""
     if not 0.05 <= validation_ratio <= 0.5:
         raise ValueError("validation_ratio must be between 0.05 and 0.5.")
     if len(paragraphs) < 2:
         raise ValueError("At least two non-empty paragraphs are required.")
 
-    target = int(sum(map(len, paragraphs)) * (1 - validation_ratio))
+    shuffled = list(paragraphs)
+    random.Random(seed).shuffle(shuffled)
+
+    target = int(sum(map(len, shuffled)) * (1 - validation_ratio))
     current = 0
     split_at = 1
-    for index, paragraph in enumerate(paragraphs[:-1], start=1):
+    for index, paragraph in enumerate(shuffled[:-1], start=1):
         current += len(paragraph)
         split_at = index
         if current >= target:
             break
 
-    train = "\n\n".join(paragraphs[:split_at]).strip()
-    validation = "\n\n".join(paragraphs[split_at:]).strip()
+    train = "\n\n".join(shuffled[:split_at]).strip()
+    validation = "\n\n".join(shuffled[split_at:]).strip()
     if not train or not validation:
         raise ValueError("Could not create non-empty train and validation sets.")
     return train + "\n", validation + "\n"
@@ -131,8 +139,9 @@ def prepare_corpus(
     extra_dir: str | Path,
     output_dir: str | Path,
     validation_ratio: float = 0.1,
+    split_seed: int = 42,
 ) -> dict[str, int]:
-    """Combine the starter corpus with local .txt files and create splits."""
+    """Combine the starter corpus with local .txt files and create reproducible splits."""
     seed_path = Path(seed_file)
     raw_directory = Path(extra_dir)
     destination = Path(output_dir)
@@ -152,7 +161,7 @@ def prepare_corpus(
                 seen.add(paragraph)
                 paragraphs.append(paragraph)
 
-    train, validation = _split_paragraphs(paragraphs, validation_ratio)
+    train, validation = _split_paragraphs(paragraphs, validation_ratio, split_seed)
     destination.mkdir(parents=True, exist_ok=True)
     (destination / "train.txt").write_text(train, encoding="utf-8")
     (destination / "validation.txt").write_text(validation, encoding="utf-8")
@@ -163,6 +172,7 @@ def prepare_corpus(
         "train_characters": len(train.strip()),
         "validation_characters": len(validation.strip()),
         "vocabulary_characters": len(set(train + validation)),
+        "split_seed": split_seed,
     }
     (destination / "stats.json").write_text(
         json.dumps(stats, ensure_ascii=False, indent=2) + "\n", encoding="utf-8"
