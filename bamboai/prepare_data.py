@@ -19,10 +19,22 @@ def main() -> None:
     parser.add_argument("--input", type=Path, default=ROOT / "datasets" / "raw" / "fa")
     parser.add_argument("--output", type=Path, default=ROOT / "datasets" / "processed" / "fa")
     parser.add_argument("--validation-ratio", type=float, default=0.1)
+    parser.add_argument(
+        "--split-seed",
+        type=int,
+        default=42,
+        help="Fixed random seed for a reproducible train/validation split (default: 42).",
+    )
     args = parser.parse_args()
 
     try:
-        stats = prepare_corpus(args.seed, args.input, args.output, args.validation_ratio)
+        stats = prepare_corpus(
+            args.seed,
+            args.input,
+            args.output,
+            args.validation_ratio,
+            args.split_seed,
+        )
     except (OSError, UnicodeError, ValueError) as exc:
         parser.error(str(exc))
 
@@ -32,6 +44,7 @@ def main() -> None:
     print(f"کاراکترهای آموزش: {stats['train_characters']}")
     print(f"کاراکترهای اعتبارسنجی: {stats['validation_characters']}")
     print(f"تعداد کاراکترهای یکتا: {stats['vocabulary_characters']}")
+    print(f"بذر تقسیم تصادفی: {stats['split_seed']}")
     print(f"مسیر خروجی: {args.output}")
 
 
