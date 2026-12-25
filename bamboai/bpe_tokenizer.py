@@ -1,0 +1,199 @@
+"""A compact byte-free BPE tokenizer for Persian text.
+
+This implementation learns merges from local training text and preserves spaces
+and punctuation by pre-tokenizing into whitespace and non-whitespace runs.
+"""
+
+from __future__ import annotations
+
+import json
+import re
+import unicodedata
+from collections import Counter
+from pathlib import Path
+from typing import Iterable
+
+
+SPECIAL_TOKENS = ("<pad>", "<unk>", "<bos>", "<eos>")
+TOKENIZER_VERSION = 1
+PERSIAN_TRANSLATION = str.maketrans({"ي": "ی", "ى": "ی", "ك": "ک", "ـ": ""})
+
+
+def _normalize(text: str) -> str:
+    return unicodedata.normalize("NFC", text).translate(PERSIAN_TRANSLATION)
+
+
+def _pretokenize(text: str) -> list[str]:
+    return re.findall(r"\s+|[^\s]+", _normalize(text))
+
+
+def _merge_pair(symbols: list[str], pair: tuple[str, str]) -> list[str]:
+    merged: list[str] = []
+    index = 0
+    while index < len(symbols):
+        if (
+            index + 1 < len(symbols)
+            and symbols[index] == pair[0]
+            and symbols[index + 1] == pair[1]
+        ):
+            merged.append(pair[0] + pair[1])
+            index += 2
+        else:
+            merged.append(symbols[index])
+            index += 1
+    return merged
+
+
+class BPETokenizer:
+    """Learn frequent adjacent character merges and map text to token IDs."""
+
+    def __init__(
+        self,
+        vocabulary: Iterable[str],
+        merges: Iterable[tuple[str, str]],
+    ) -> None:
+        self.vocabulary = list(vocabulary)
+        if len(self.vocabulary) != len(set(self.vocabulary)):
+            raise ValueError("Vocabulary contains duplicate tokens.")
+        if tuple(self.vocabulary[: len(SPECIAL_TOKENS)]) != SPECIAL_TOKENS:
+            raise ValueError("Vocabulary must start with the required special tokens.")
+        self.merges = [tuple(pair) for pair in merges]
+        if any(len(pair) != 2 or not all(isinstance(part, str) for part in pair)
+               for pair in self.merges):
+            raise ValueError("Merge rules must contain pairs of strings.")
+        self.token_to_id = {
+            token: index for index, token in enumerate(self.vocabulary)
+        }
+
+    @classmethod
+    def train(
+        cls,
+        train_text: str,
+        *,
+        validation_text: str = "",
+        num_merges: int = 256,
+    ) -> "BPETokenizer":
+        """Train BPE merges on train_text; validation contributes only base chars."""
+        if not isinstance(train_text, str) or not train_text.strip():
+            raise ValueError("Training text cannot be empty.")
+        if not 0 <= num_merges <= 4096:
+            raise ValueError("num_merges must be between 0 and 4096.")
+
+        train_pretokens = _pretokenize(train_text)
+        frequencies = Counter(train_pretokens)
+        sequences = {
+            piece: list(piece)
+            for piece in frequencies
+        }
+
+        # Include validation-only characters in the alphabet without learning
+        # merge frequencies from validation sequences.
+        alphabet = set(train_text)
+        alphabet.update(_normalize(validation_text))
+        characters = sorted(alphabet)
+
+        learned_merges: list[tuple[str, str]] = []
+        for _ in range(num_merges):
+            pair_counts: Counter[tuple[str, str]] = Counter()
+            for piece, symbols in sequences.items():
+                frequency = frequencies[piece]
+                for left, right in zip(symbols, symbols[1:]):
+                    pair_counts[(left, right)] += frequency
+
+            if not pair_counts:
+                break
+
+            best_count = max(pair_counts.values())
+            if best_count < 2:
+                break
+            best_pair = min(
+                pair for pair, count in pair_counts.items()
+                if count == best_count
+            )
+            learned_merges.append(best_pair)
+
+            for piece, symbols in sequences.items():
+                if len(symbols) > 1:
+                    sequences[piece] = _merge_pair(symbols, best_pair)
+
+        vocabulary = list(SPECIAL_TOKENS)
+        for token in characters:
+            if token not in vocabulary:
+                vocabulary.append(token)
+        for left, right in learned_merges:
+            merged = left + right
+            if merged not in vocabulary:
+                vocabulary.append(merged)
+
+        return cls(vocabulary, learned_merges)
+
+    @property
+    def vocab_size(self) -> int:
+        return len(self.vocabulary)
+
+    @property
+    def unk_id(self) -> int:
+        return self.token_to_id["<unk>"]
+
+    def encode(self, text: str) -> list[int]:
+        """Encode text, applying learned merges in their training order."""
+        encoded: list[int] = []
+        for piece in _pretokenize(text):
+            symbols = list(piece)
+            for pair in self.merges:
+                symbols = _merge_pair(symbols, pair)
+            encoded.extend(
+                self.token_to_id.get(symbol, self.unk_id)
+                for symbol in symbols
+            )
+        return encoded
+
+    def decode(self, token_ids: Iterable[int], *, skip_special_tokens: bool = True) -> str:
+        """Decode token IDs back to normalized text."""
+        output: list[str] = []
+        special = set(SPECIAL_TOKENS)
+        for token_id in token_ids:
+            if not isinstance(token_id, int) or isinstance(token_id, bool):
+                raise TypeError("Token IDs must be integers.")
+            if token_id < 0 or token_id >= self.vocab_size:
+                token = "<unk>"
+            else:
+                token = self.vocabulary[token_id]
+            if skip_special_tokens and token in special:
+                continue
+            output.append(token)
+        return "".join(output)
+
+    def save(self, path: str | Path) -> None:
+        """Save tokenizer vocabulary and merge rules as UTF-8 JSON."""
+        destination = Path(path)
+        destination.parent.mkdir(parents=True, exist_ok=True)
+        payload = {
+            "version": TOKENIZER_VERSION,
+            "type": "bpe",
+            "vocabulary": self.vocabulary,
+            "merges": [list(pair) for pair in self.merges],
+        }
+        destination.write_text(
+            json.dumps(payload, ensure_ascii=False, indent=2) + "\n",
+            encoding="utf-8",
+        )
+
+    @classmethod
+    def load(cls, path: str | Path) -> "BPETokenizer":
+        """Load and validate a BPE tokenizer."""
+        source = Path(path)
+        payload = json.loads(source.read_text(encoding="utf-8"))
+        if payload.get("version") != TOKENIZER_VERSION:
+            raise ValueError("Unsupported tokenizer file version.")
+        if payload.get("type") != "bpe":
+            raise ValueError("Unsupported tokenizer type.")
+        vocabulary = payload.get("vocabulary")
+        merges = payload.get("merges")
+        if not isinstance(vocabulary, list) or not all(
+            isinstance(token, str) for token in vocabulary
+        ):
+            raise ValueError("Tokenizer vocabulary is invalid.")
+        if not isinstance(merges, list):
+            raise ValueError("Tokenizer merge rules are invalid.")
+        return cls(vocabulary, merges)
