@@ -1,2 +1,3 @@
-# Milestone 0 uses only the Python standard library.
-# Local ML dependencies will be added after hardware and version checks.
+# BamboAI local training dependencies
+numpy>=2.5
+torch>=2.16
