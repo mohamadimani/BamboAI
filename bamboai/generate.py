@@ -29,7 +29,6 @@ def load_model() -> tuple[CharacterGRU, CharacterTokenizer]:
             checkpoint_path, map_location="cpu", weights_only=True
         )
     except TypeError:
-        # Compatibility fallback for older PyTorch versions.
         checkpoint = torch.load(checkpoint_path, map_location="cpu")
 
     tokenizer = CharacterTokenizer.load(tokenizer_path)
@@ -43,6 +42,31 @@ def load_model() -> tuple[CharacterGRU, CharacterTokenizer]:
     return model, tokenizer
 
 
+def generate_continuation(
+    prompt: str,
+    model: CharacterGRU,
+    tokenizer: CharacterTokenizer,
+    *,
+    max_new_tokens: int = 120,
+    temperature: float = 0.8,
+    top_k: int = 8,
+) -> str:
+    """Return only the model-generated continuation of a user prompt."""
+    prompt_ids = tokenizer.encode(prompt)
+    if not prompt_ids:
+        raise ValueError("متن ورودی پس از توکن‌سازی خالی است.")
+
+    input_tensor = torch.tensor(prompt_ids, dtype=torch.long)
+    generated = model.generate(
+        input_tensor,
+        max_new_tokens=max_new_tokens,
+        temperature=temperature,
+        top_k=top_k,
+    )
+    continuation_ids = generated.tolist()[len(prompt_ids):]
+    return tokenizer.decode(continuation_ids).strip()
+
+
 def main() -> None:
     """Generate a sample continuation from the saved model."""
     try:
@@ -52,7 +76,8 @@ def main() -> None:
         return
 
     print("BamboAI | تولید متن آزمایشی فارسی")
-    print("یک عبارت کوتاه بنویس؛ برای خروج /exit را وارد کن.")
+    print("این مدل فعلاً متن را ادامه می‌دهد؛ هنوز پاسخ‌گوی معنایی نیست.")
+    print("برای خروج /exit را وارد کن.")
 
     while True:
         try:
@@ -68,20 +93,16 @@ def main() -> None:
         if not prompt:
             prompt = "هوش مصنوعی"
 
-        prompt_ids = tokenizer.encode(prompt)
-        if not prompt_ids:
-            print("لطفاً یک عبارت متنی وارد کن.")
+        try:
+            continuation = generate_continuation(
+                prompt, model, tokenizer, max_new_tokens=160
+            )
+        except (ValueError, RuntimeError) as exc:
+            print(f"تولید متن ناموفق بود: {exc}")
             continue
 
-        input_tensor = torch.tensor(prompt_ids, dtype=torch.long)
-        generated = model.generate(
-            input_tensor,
-            max_new_tokens=160,
-            temperature=0.8,
-            top_k=8,
-        )
-        print("\nخروجی مدل:")
-        print(tokenizer.decode(generated.tolist()))
+        print("\nادامه تولیدشده:")
+        print(continuation or "مدل ادامه‌ای تولید نکرد.")
 
 
 if __name__ == "__main__":
