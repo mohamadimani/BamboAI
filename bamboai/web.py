@@ -6,9 +6,11 @@ import json
 import webbrowser
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
+from threading import Lock
 from typing import Any
 from urllib.parse import urlparse
 
+from .generate import generate_continuation, load_model
 from .memory import LocalMemory
 
 
@@ -21,9 +23,21 @@ MAX_BODY_SIZE = 32_768
 
 
 class BamboAIHandler(BaseHTTPRequestHandler):
-    """Serve the chat page and a small local JSON API."""
+    """Serve the chat page and a local inference API."""
 
     memory = LocalMemory(MEMORY_PATH)
+    model = None
+    tokenizer = None
+    model_lock = Lock()
+    inference_lock = Lock()
+
+    @classmethod
+    def _get_model(cls):
+        """Load model once per server process, on first chat request."""
+        with cls.model_lock:
+            if cls.model is None or cls.tokenizer is None:
+                cls.model, cls.tokenizer = load_model()
+            return cls.model, cls.tokenizer
 
     def _send_bytes(
         self,
@@ -97,22 +111,57 @@ class BamboAIHandler(BaseHTTPRequestHandler):
             self._send_json(400, {"error": "پیام خالی است."})
             return
 
+        content = content.strip()
         try:
             self.memory.add("user", content)
         except (OSError, ValueError) as exc:
             self._send_json(500, {"error": f"ذخیره پیام ناموفق بود: {exc}"})
             return
 
+        try:
+            model, tokenizer = self._get_model()
+            with self.inference_lock:
+                reply = generate_continuation(
+                    content,
+                    model,
+                    tokenizer,
+                    max_new_tokens=160,
+                    temperature=0.8,
+                    top_k=8,
+                )
+            if not reply:
+                reply = "مدل فعلاً ادامه‌ای تولید نکرد. لطفاً عبارت دیگری امتحان کن."
+            self.memory.add("assistant", reply)
+        except FileNotFoundError as exc:
+            self._send_json(
+                503,
+                {
+                    "error": str(exc),
+                    "saved": True,
+                },
+            )
+            return
+        except (OSError, ValueError, RuntimeError, KeyError) as exc:
+            self._send_json(
+                500,
+                {
+                    "error": f"تولید پاسخ ناموفق بود: {exc}",
+                    "saved": True,
+                },
+            )
+            return
+
         self._send_json(
             200,
             {
                 "saved": True,
-                "notice": "پیام در حافظه محلی ذخیره شد. موتور پاسخ‌گوی هوشمند هنوز به رابط متصل نشده است.",
+                "reply": reply,
+                "mode": "character_continuation",
             },
         )
 
     def log_message(self, format: str, *args: Any) -> None:
-        """Keep routine request logs quiet; errors still surface in the UI."""
+        """Keep routine request logs quiet."""
 
 
 def main() -> None:
@@ -127,6 +176,7 @@ def main() -> None:
     url = f"http://{HOST}:{PORT}"
     print("BamboAI Chat آماده است.")
     print(f"آدرس: {url}")
+    print("مدل محلی هنگام اولین پیام بارگذاری می‌شود.")
     print("برای توقف سرور، Ctrl + C را بزن.")
 
     try:
