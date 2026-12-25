@@ -47,7 +47,7 @@ Place additional UTF-8 .txt files in `datasets/raw/fa/`, then run:
 python -m bamboai.prepare_data
 ```
 
-This creates `datasets/processed/fa/train.txt` and `validation.txt`.
+This creates `datasets/processed/fa/train.txt` and `validation.txt`. Documents are shuffled before splitting, using a fixed seed of 42 for reproducibility. Pass `--split-seed N` to choose another seed.
 
 ## Train the BPE Transformer
 
