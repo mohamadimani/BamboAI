@@ -1,0 +1,57 @@
+"""Tests for Persian dataset preparation."""
+
+import tempfile
+import unittest
+from pathlib import Path
+
+from bamboai.dataset import normalize_persian, prepare_corpus
+
+
+class DatasetTests(unittest.TestCase):
+    def test_normalize_arabic_variants_and_whitespace(self) -> None:
+        text = "  سلام   كِتاب  \n\n\n دنيا  "
+        self.assertEqual(normalize_persian(text), "سلام کتاب\n\nدنيا")
+
+    def test_prepare_corpus_creates_splits_and_stats(self) -> None:
+        with tempfile.TemporaryDirectory() as temp_dir:
+            root = Path(temp_dir)
+            seed = root / "seed.txt"
+            extra = root / "raw"
+            output = root / "processed"
+            extra.mkdir()
+            seed.write_text("پاراگراف اول.\n\nپاراگراف دوم.", encoding="utf-8")
+            (extra / "more.txt").write_text(
+                "پاراگراف سوم.\n\nپاراگراف چهارم.", encoding="utf-8"
+            )
+            stats = prepare_corpus(seed, extra, output, validation_ratio=0.25)
+
+            self.assertEqual(stats["source_files"], 2)
+            self.assertEqual(stats["paragraphs"], 4)
+            self.assertTrue((output / "train.txt").is_file())
+            self.assertTrue((output / "validation.txt").is_file())
+            self.assertTrue((output / "stats.json").is_file())
+            train = (output / "train.txt").read_text(encoding="utf-8")
+            validation = (output / "validation.txt").read_text(encoding="utf-8")
+            self.assertTrue(train.strip())
+            self.assertTrue(validation.strip())
+            self.assertNotEqual(train, validation)
+
+    def test_requires_two_paragraphs(self) -> None:
+        with tempfile.TemporaryDirectory() as temp_dir:
+            root = Path(temp_dir)
+            seed = root / "seed.txt"
+            seed.write_text("فقط یک پاراگراف", encoding="utf-8")
+            with self.assertRaises(ValueError):
+                prepare_corpus(seed, root / "missing", root / "out")
+
+    def test_invalid_validation_ratio(self) -> None:
+        with tempfile.TemporaryDirectory() as temp_dir:
+            root = Path(temp_dir)
+            seed = root / "seed.txt"
+            seed.write_text("اول\n\nدوم", encoding="utf-8")
+            with self.assertRaises(ValueError):
+                prepare_corpus(seed, root / "raw", root / "out", 0.01)
+
+
+if __name__ == "__main__":
+    unittest.main()
