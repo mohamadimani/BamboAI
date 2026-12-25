@@ -1,0 +1,88 @@
+"""Generate Persian text with the locally trained BamboAI model."""
+
+from __future__ import annotations
+
+from pathlib import Path
+
+import torch
+
+from .model import CharacterGRU
+from .tokenizer import CharacterTokenizer
+
+
+ROOT = Path(__file__).resolve().parent.parent
+MODEL_DIR = ROOT / "models" / "fa_char_gru"
+
+
+def load_model() -> tuple[CharacterGRU, CharacterTokenizer]:
+    """Load the locally saved model and tokenizer."""
+    checkpoint_path = MODEL_DIR / "model.pt"
+    tokenizer_path = MODEL_DIR / "tokenizer.json"
+
+    if not checkpoint_path.is_file() or not tokenizer_path.is_file():
+        raise FileNotFoundError(
+            "مدل پیدا نشد. ابتدا اجرا کن: python -m bamboai.train"
+        )
+
+    try:
+        checkpoint = torch.load(
+            checkpoint_path, map_location="cpu", weights_only=True
+        )
+    except TypeError:
+        # Compatibility fallback for older PyTorch versions.
+        checkpoint = torch.load(checkpoint_path, map_location="cpu")
+
+    tokenizer = CharacterTokenizer.load(tokenizer_path)
+    model = CharacterGRU(
+        vocab_size=int(checkpoint["vocab_size"]),
+        embedding_dim=int(checkpoint["embedding_dim"]),
+        hidden_size=int(checkpoint["hidden_size"]),
+    )
+    model.load_state_dict(checkpoint["model_state_dict"])
+    model.eval()
+    return model, tokenizer
+
+
+def main() -> None:
+    """Generate a sample continuation from the saved model."""
+    try:
+        model, tokenizer = load_model()
+    except (OSError, ValueError, KeyError, RuntimeError) as exc:
+        print(f"بارگذاری مدل ناموفق بود: {exc}")
+        return
+
+    print("BamboAI | تولید متن آزمایشی فارسی")
+    print("یک عبارت کوتاه بنویس؛ برای خروج /exit را وارد کن.")
+
+    while True:
+        try:
+            prompt = input("\nشروع متن> ").strip()
+        except (EOFError, KeyboardInterrupt):
+            print("\nپایان.")
+            break
+
+        if prompt.lower() in {"/exit", "/quit"}:
+            print("پایان.")
+            break
+
+        if not prompt:
+            prompt = "هوش مصنوعی"
+
+        prompt_ids = tokenizer.encode(prompt)
+        if not prompt_ids:
+            print("لطفاً یک عبارت متنی وارد کن.")
+            continue
+
+        input_tensor = torch.tensor(prompt_ids, dtype=torch.long)
+        generated = model.generate(
+            input_tensor,
+            max_new_tokens=160,
+            temperature=0.8,
+            top_k=8,
+        )
+        print("\nخروجی مدل:")
+        print(tokenizer.decode(generated.tolist()))
+
+
+if __name__ == "__main__":
+    main()
