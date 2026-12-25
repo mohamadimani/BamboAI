@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import html
 import json
 import re
 import unicodedata
@@ -31,6 +32,62 @@ def normalize_persian(text: str) -> str:
     if current_lines:
         paragraphs.append(" ".join(current_lines))
     return "\n\n".join(paragraphs)
+
+
+
+def _remove_nested_markup(text: str, opening: str, closing: str) -> str:
+    """Remove balanced nested wiki markup such as templates."""
+    output: list[str] = []
+    depth = 0
+    index = 0
+    while index < len(text):
+        if text.startswith(opening, index):
+            depth += 1
+            index += len(opening)
+        elif depth and text.startswith(closing, index):
+            depth -= 1
+            index += len(closing)
+        else:
+            if depth == 0:
+                output.append(text[index])
+            index += 1
+    return "".join(output)
+
+
+def clean_wikipedia_text(text: str) -> str:
+    """Remove common Wikipedia markup while retaining readable article text."""
+    text = html.unescape(text)
+    text = re.sub(r"<!--.*?-->", " ", text, flags=re.DOTALL)
+    text = re.sub(r"<ref\b[^>]*/\s*>", " ", text, flags=re.IGNORECASE)
+    text = re.sub(r"<ref\b[^>]*>.*?</ref\s*>", " ", text, flags=re.IGNORECASE | re.DOTALL)
+    text = _remove_nested_markup(text, "{{", "}}")
+
+    lines: list[str] = []
+    in_table = False
+    for line in text.splitlines():
+        stripped = line.strip()
+        if stripped.startswith("{|"):
+            in_table = True
+            continue
+        if in_table:
+            if stripped.startswith("|}"):
+                in_table = False
+            continue
+        lines.append(line)
+    text = "\n".join(lines)
+
+    text = re.sub(
+        r"\[\[(?:Category|رده|File|پرونده|تصویر):[^\]]+\]\]",
+        " ",
+        text,
+        flags=re.IGNORECASE,
+    )
+    text = re.sub(r"\[\[([^\]|]+)\|([^\]]+)\]\]", r"\2", text)
+    text = re.sub(r"\[\[([^\]]+)\]\]", r"\1", text)
+    text = re.sub(r"\[(?:https?://\S+)\s+([^\]]+)\]", r"\1", text)
+    text = re.sub(r"<[^>]+>", " ", text)
+    text = re.sub(r"(?m)^\s*(?:={2,6}\s*(.*?)\s*={2,6}|[*#;:]+)\s*$", r"\1", text)
+    return normalize_persian(text)
 
 
 def _read_text_files(directory: Path) -> list[tuple[Path, str]]:
