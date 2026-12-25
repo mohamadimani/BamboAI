@@ -1,12 +1,13 @@
-"""Download a small, reproducible Persian Wikipedia sample for local training.
+"""Download a resumable Persian Wikipedia sample for local training.
 
-This contacts the public Hugging Face dataset viewer only to retrieve corpus rows.
-All downloaded text is saved locally; model training and inference remain offline.
+The download step uses the public Hugging Face dataset viewer. All downloaded
+text is stored locally; preprocessing, training and inference remain local.
 """
 
 from __future__ import annotations
 
 import argparse
+import hashlib
 import json
 import math
 import time
@@ -25,15 +26,20 @@ CONFIG = "wiki_general"
 SPLIT = "train"
 API_URL = "https://datasets-server.huggingface.co/rows"
 PAGE_SIZE = 100
-DEFAULT_ROWS = 500
-MAX_ROWS = 5_000
+DEFAULT_ROWS = 100_000
+MAX_ROWS = 100_000
 OUTPUT_DIR = Path(__file__).resolve().parent.parent / "datasets" / "raw" / "fa"
-OUTPUT_FILE = OUTPUT_DIR / "wiki_general_sample.txt"
-METADATA_FILE = OUTPUT_DIR / "wiki_general_sample.metadata.json"
+OUTPUT_FILE = OUTPUT_DIR / "wiki_general_100k.txt"
+METADATA_FILE = OUTPUT_DIR / "wiki_general_100k.metadata.json"
+STATE_FILE = OUTPUT_DIR / "wiki_general_100k.state.json"
+HASH_FILE = OUTPUT_DIR / "wiki_general_100k.sha256"
 
 
 def fetch_page(offset: int, length: int) -> dict[str, Any]:
     """Fetch one public slice from the dataset viewer."""
+    if not 1 <= length <= PAGE_SIZE:
+        raise ValueError(f"Page length must be between 1 and {PAGE_SIZE}.")
+
     query = urlencode(
         {
             "dataset": DATASET_ID,
@@ -45,21 +51,21 @@ def fetch_page(offset: int, length: int) -> dict[str, Any]:
     )
     request = Request(
         f"{API_URL}?{query}",
-        headers={"User-Agent": "BamboAI-local-corpus-builder/0.1"},
+        headers={"User-Agent": "BamboAI-local-corpus-builder/0.2"},
     )
 
     last_error: Exception | None = None
-    for attempt in range(3):
+    for attempt in range(5):
         try:
-            with urlopen(request, timeout=60) as response:
+            with urlopen(request, timeout=90) as response:
                 payload = json.loads(response.read().decode("utf-8"))
             if "rows" not in payload or "num_rows_total" not in payload:
                 raise RuntimeError(f"Unexpected dataset response: {payload}")
             return payload
         except (HTTPError, URLError, TimeoutError, json.JSONDecodeError) as exc:
             last_error = exc
-            if attempt < 2:
-                time.sleep(2 * (attempt + 1))
+            if attempt < 4:
+                time.sleep(min(2 ** attempt, 16))
 
     raise RuntimeError(f"Could not download dataset rows: {last_error}")
 
@@ -89,7 +95,7 @@ def sample_offsets(total_rows: int, requested_rows: int) -> list[tuple[int, int]
 
 
 def extract_documents(payload: dict[str, Any]) -> list[str]:
-    """Extract unique Persian Wikipedia article texts from viewer rows."""
+    """Extract unique Persian Wikipedia article texts from one page."""
     documents: list[str] = []
     seen: set[str] = set()
 
@@ -110,31 +116,156 @@ def extract_documents(payload: dict[str, Any]) -> list[str]:
     return documents
 
 
-def download_sample(requested_rows: int = DEFAULT_ROWS) -> dict[str, int]:
-    """Download a spread-out sample and save UTF-8 text locally."""
-    first_page = fetch_page(0, min(PAGE_SIZE, requested_rows))
-    total_rows = int(first_page["num_rows_total"])
-    pages = sample_offsets(total_rows, requested_rows)
+def _write_state(state: dict[str, Any]) -> None:
+    """Atomically persist download progress for safe resumption."""
+    temporary = STATE_FILE.with_suffix(".state.tmp")
+    temporary.write_text(
+        json.dumps(state, ensure_ascii=False, indent=2) + "\n",
+        encoding="utf-8",
+    )
+    temporary.replace(STATE_FILE)
 
-    documents: list[str] = []
-    for index, (offset, length) in enumerate(pages, start=1):
+
+def _load_hashes() -> set[str]:
+    if not HASH_FILE.is_file():
+        return set()
+    return {
+        line.strip()
+        for line in HASH_FILE.read_text(encoding="ascii").splitlines()
+        if line.strip()
+    }
+
+
+def download_sample(
+    requested_rows: int = DEFAULT_ROWS,
+    *,
+    resume: bool = False,
+    force: bool = False,
+) -> dict[str, int]:
+    """Download a spread-out sample, checkpointing after every page."""
+    OUTPUT_DIR.mkdir(parents=True, exist_ok=True)
+
+    existing_files = [path for path in (OUTPUT_FILE, STATE_FILE, HASH_FILE) if path.exists()]
+    if force:
+        for path in (OUTPUT_FILE, STATE_FILE, HASH_FILE, METADATA_FILE):
+            path.unlink(missing_ok=True)
+        existing_files = []
+
+    if resume:
+        if not STATE_FILE.is_file():
+            raise FileNotFoundError("No unfinished download checkpoint exists.")
+        state = json.loads(STATE_FILE.read_text(encoding="utf-8"))
+        if int(state.get("requested_rows", -1)) != requested_rows:
+            raise ValueError(
+                "Resume row count differs from the original download. "
+                "Use the same --rows value or restart with --force."
+            )
+        if state.get("dataset") != DATASET_ID or state.get("config") != CONFIG:
+            raise ValueError("Resume checkpoint belongs to a different dataset.")
+        total_rows = int(state["total_rows"])
+        pages = sample_offsets(total_rows, requested_rows)
+        next_page = int(state["next_page"])
+        downloaded_documents = int(state["downloaded_documents"])
+        character_count = int(state["characters"])
+        if next_page >= len(pages):
+            state["completed"] = True
+            return {
+                "total_dataset_rows": total_rows,
+                "requested_rows": requested_rows,
+                "downloaded_documents": downloaded_documents,
+                "characters": character_count,
+            }
+    else:
+        if existing_files:
+            raise FileExistsError(
+                f"{OUTPUT_FILE.name} already exists. "
+                "Use --resume to continue or --force to restart."
+            )
+        first_page = fetch_page(0, min(PAGE_SIZE, requested_rows))
+        total_rows = int(first_page["num_rows_total"])
+        pages = sample_offsets(total_rows, requested_rows)
+        next_page = 0
+        downloaded_documents = 0
+        character_count = 0
+        state = {
+            "dataset": DATASET_ID,
+            "config": CONFIG,
+            "split": SPLIT,
+            "requested_rows": requested_rows,
+            "total_rows": total_rows,
+            "next_page": 0,
+            "downloaded_documents": 0,
+            "characters": 0,
+            "started_at_utc": datetime.now(timezone.utc).isoformat(),
+            "completed": False,
+        }
+        OUTPUT_FILE.write_text("", encoding="utf-8")
+        HASH_FILE.write_text("", encoding="ascii")
+        _write_state(state)
+
+    seen_hashes = _load_hashes()
+    print(
+        f"دانلود {requested_rows:,} سند از {total_rows:,} سند؛ "
+        f"ادامه از بسته {next_page + 1:,}/{len(pages):,}"
+    )
+
+    for page_index in range(next_page, len(pages)):
+        offset, length = pages[page_index]
         payload = (
             first_page
-            if offset == 0
+            if not resume and page_index == 0
             else fetch_page(offset, length)
         )
-        new_documents = extract_documents(payload)
-        documents.extend(new_documents)
-        print(
-            f"بخش {index}/{len(pages)}: "
-            f"{len(new_documents)} متن دریافت شد."
+        documents = extract_documents(payload)
+
+        new_documents: list[str] = []
+        new_hashes: list[str] = []
+        for document in documents:
+            digest = hashlib.sha256(document.encode("utf-8")).hexdigest()
+            if digest in seen_hashes:
+                continue
+            seen_hashes.add(digest)
+            new_hashes.append(digest)
+            new_documents.append(document)
+
+        if new_documents:
+            with OUTPUT_FILE.open("a", encoding="utf-8", newline="\n") as output:
+                if output.tell() > 0:
+                    output.write("\n\n")
+                output.write("\n\n".join(new_documents))
+                output.write("\n")
+                output.flush()
+
+            with HASH_FILE.open("a", encoding="ascii", newline="\n") as hashes:
+                hashes.write("\n".join(new_hashes) + "\n")
+                hashes.flush()
+
+        downloaded_documents += len(new_documents)
+        character_count += sum(len(document) for document in new_documents)
+
+        state.update(
+            {
+                "next_page": page_index + 1,
+                "downloaded_documents": downloaded_documents,
+                "characters": character_count,
+                "updated_at_utc": datetime.now(timezone.utc).isoformat(),
+            }
         )
+        _write_state(state)
 
-    if not documents:
-        raise RuntimeError("No usable Persian documents were returned.")
+        if (page_index + 1) % 10 == 0 or page_index + 1 == len(pages):
+            print(
+                f"بسته {page_index + 1:,}/{len(pages):,} | "
+                f"متن یکتای ذخیره‌شده: {downloaded_documents:,} | "
+                f"کاراکترها: {character_count:,}"
+            )
 
-    OUTPUT_DIR.mkdir(parents=True, exist_ok=True)
-    OUTPUT_FILE.write_text("\n\n".join(documents) + "\n", encoding="utf-8")
+        # Be gentle with the public dataset viewer.
+        time.sleep(0.1)
+
+    state["completed"] = True
+    state["completed_at_utc"] = datetime.now(timezone.utc).isoformat()
+    _write_state(state)
 
     metadata = {
         "dataset": DATASET_ID,
@@ -145,8 +276,10 @@ def download_sample(requested_rows: int = DEFAULT_ROWS) -> dict[str, int]:
         "dataset_card": f"https://huggingface.co/datasets/{DATASET_ID}",
         "downloaded_at_utc": datetime.now(timezone.utc).isoformat(),
         "requested_rows": requested_rows,
-        "downloaded_documents": len(documents),
+        "downloaded_documents": downloaded_documents,
+        "characters": character_count,
         "file": OUTPUT_FILE.name,
+        "deduplicated_by_sha256": True,
     }
     METADATA_FILE.write_text(
         json.dumps(metadata, ensure_ascii=False, indent=2) + "\n",
@@ -156,14 +289,14 @@ def download_sample(requested_rows: int = DEFAULT_ROWS) -> dict[str, int]:
     return {
         "total_dataset_rows": total_rows,
         "requested_rows": requested_rows,
-        "downloaded_documents": len(documents),
-        "characters": sum(len(document) for document in documents),
+        "downloaded_documents": downloaded_documents,
+        "characters": character_count,
     }
 
 
 def main() -> None:
     parser = argparse.ArgumentParser(
-        description="Download a small Persian Wikipedia text sample for BamboAI."
+        description="Download a resumable Persian Wikipedia sample for BamboAI."
     )
     parser.add_argument(
         "--rows",
@@ -172,28 +305,38 @@ def main() -> None:
         help=f"Number of documents to sample (1-{MAX_ROWS}; default {DEFAULT_ROWS}).",
     )
     parser.add_argument(
+        "--resume",
+        action="store_true",
+        help="Continue an interrupted download with the same --rows value.",
+    )
+    parser.add_argument(
         "--force",
         action="store_true",
-        help="Replace the existing local sample file.",
+        help="Delete and restart this 100k sample file.",
     )
     args = parser.parse_args()
 
-    if OUTPUT_FILE.exists() and not args.force:
-        parser.error(
-            f"{OUTPUT_FILE} already exists. Use --force to replace it."
-        )
-
     try:
-        stats = download_sample(args.rows)
-    except (OSError, RuntimeError, ValueError) as exc:
+        stats = download_sample(
+            args.rows,
+            resume=args.resume,
+            force=args.force,
+        )
+    except KeyboardInterrupt:
+        print(
+            "\nدانلود متوقف شد. فایل‌ها و نقطه ادامه ذخیره شده‌اند؛ "
+            "برای ادامه همان دستور را با --resume اجرا کن."
+        )
+        return
+    except (OSError, RuntimeError, ValueError, KeyError) as exc:
         parser.error(str(exc))
 
-    print("\nنمونه متن فارسی دریافت و روی سیستم ذخیره شد.")
+    print("\nنمونه متن فارسی ذخیره شد.")
     print(f"کل اسناد مجموعه: {stats['total_dataset_rows']:,}")
-    print(f"اسناد قابل استفاده دریافت‌شده: {stats['downloaded_documents']:,}")
+    print(f"متن یکتای دریافت‌شده: {stats['downloaded_documents']:,}")
     print(f"تعداد کاراکترها: {stats['characters']:,}")
     print(f"فایل: {OUTPUT_FILE}")
-    print("گام بعدی: اجرای مجدد python -m bamboai.prepare_data")
+    print("گام بعدی: اجرای python -m bamboai.prepare_data")
 
 
 if __name__ == "__main__":
