@@ -25,7 +25,7 @@ def _normalize(text: str) -> str:
 
 
 def _pretokenize(text: str) -> list[str]:
-    return re.findall(r"\s+|[^\s]+", _normalize(text))
+    return re.findall(r" ?[^\s]+|\s+", _normalize(text))
 
 
 def _merge_pair(symbols: list[str], pair: tuple[str, str]) -> list[str]:
