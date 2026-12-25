@@ -11,12 +11,12 @@ BamboAI is a **local-first AI project** built step by step: first the agent infr
 
 ## Current milestone
 
-**Milestone 3 — Small Persian Transformer from scratch**
-- Character-level tokenizer and Persian text preparation.
+**Milestone 4 — Subword-tokenized Persian Transformer**
+- Persian text preparation and a character-level tokenizer baseline.
+- A locally trained BPE tokenizer that learns frequent character sequences from training text.
 - A compact decoder-only Transformer with causal self-attention.
 - CPU-first pretraining on local Persian text.
-- Best-validation checkpoint selection and local inference.
-- The Transformer is still a next-character language model, not yet a question-answering assistant. Supervised Persian instruction fine-tuning is a separate next milestone.
+- The model still learns text continuation, not instruction following or question answering.
 
 ## Hardware target
 
@@ -47,17 +47,17 @@ python -m bamboai.prepare_data
 
 This creates `datasets/processed/fa/train.txt` and `validation.txt`.
 
-## Train the small Transformer
+## Train the BPE Transformer
 
 ```powershell
 python -m bamboai.train_transformer
 ```
 
-The new decoder-only Transformer is trained from random initialization on the local Persian corpus. It uses causal self-attention to predict the next character. The GRU experiment remains available as a baseline through `python -m bamboai.train`.
+The training command first learns 256 BPE merge rules from the local training split, then trains a small decoder-only Transformer from random initialization. It uses causal self-attention to predict the next subword token. The GRU and character-tokenized Transformer experiments remain available as baselines.
 
-Transformer artifacts are saved under `models/fa_transformer/`:
+The BPE Transformer artifacts are saved under `models/fa_transformer_bpe/`:
 - `model.pt` — model weights and configuration
-- `tokenizer.json` — character vocabulary
+- `tokenizer.json` — BPE vocabulary and merge rules
 - `training_history.json` — training and validation loss
 
 To test generation in the terminal:
@@ -66,15 +66,13 @@ To test generation in the terminal:
 python -m bamboai.generate_transformer
 ```
 
-To use the Transformer in the Persian browser chat:
+To use the BPE Transformer in the Persian browser chat:
 
 ```powershell
 python -m bamboai.web
 ```
 
-The first Transformer is still a text-continuation model. It does not yet understand instructions or reliably answer questions. The next development phase is to build a reviewed Persian question/answer dataset and add supervised fine-tuning, without using external AI APIs.
-
-The `datasets/` and `models/` directories are ignored by Git. Training data and model checkpoints remain on your computer.
+The BPE Transformer is still a text-continuation model. It does not yet understand instructions or reliably answer questions. A separate, reviewed Persian question/answer dataset and supervised fine-tuning stage are required for instruction following.
 
 ## Run tests
 
@@ -88,22 +86,27 @@ python -m unittest discover -s tests -v
 BamboAI/
 ├── bamboai/
 │   ├── __init__.py
+│   ├── bpe_tokenizer.py
 │   ├── cli.py
 │   ├── dataset.py
+│   ├── download_corpus.py
 │   ├── memory.py
-│   ├── model.py                 # GRU baseline
-│   ├── transformer.py           # Decoder-only Transformer
+│   ├── model.py
+│   ├── transformer.py
 │   ├── transformer_runtime.py
 │   ├── prepare_data.py
 │   ├── tokenizer.py
-│   ├── train.py                  # GRU baseline training
+│   ├── train.py
 │   ├── train_transformer.py
 │   ├── generate_transformer.py
-│   └── web.py                    # Browser chat uses Transformer
+│   └── web.py
 ├── corpus/
-│   └── fa_seed.txt
+│   ├── fa_seed.txt
+│   └── SOURCES.md
 ├── tests/
+│   ├── test_bpe_tokenizer.py
 │   ├── test_dataset.py
+│   ├── test_download_corpus.py
 │   ├── test_memory.py
 │   ├── test_model.py
 │   ├── test_transformer.py
@@ -115,10 +118,10 @@ BamboAI/
 ```
 
 ## Roadmap
-1. Persian text corpus and tokenizer.
-2. Small Transformer pretraining on local text.
+1. Improve the Persian text corpus and tokenizer.
+2. Pretrain and evaluate the small BPE Transformer.
 3. Build a reviewed Persian instruction/question-answer dataset.
-4. Supervised fine-tuning and evaluation for instruction following.
+4. Add supervised fine-tuning and evaluate instruction following.
 5. Improve memory, tools and local agent behavior without hosted services.
 
 The goal is to understand and own each core component. BamboAI is not expected to match large commercial language models on this hardware.
