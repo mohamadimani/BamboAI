@@ -20,7 +20,7 @@ from urllib.error import HTTPError, URLError
 from urllib.parse import urlencode
 from urllib.request import Request, urlopen
 
-from .dataset import normalize_persian
+from .dataset import clean_wikipedia_text
 
 
 DATASET_ID = "DibaAi/DiLLM.nano"
@@ -163,7 +163,7 @@ def extract_documents(payload: dict[str, Any]) -> list[str]:
         if not isinstance(title, str) or not isinstance(body, str):
             continue
 
-        combined = normalize_persian(f"{title}\n{body}")
+        combined = clean_wikipedia_text(f"{title}\n{body}")
         # Store each article as one logical record so preprocessing can split
         # at article boundaries rather than leaking paragraphs across splits.
         combined = re.sub(r"\s+", " ", combined).strip()
