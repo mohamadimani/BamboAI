@@ -1,4 +1,4 @@
-"""Load and run local Persian Transformer inference."""
+"""Load and run local Persian BPE Transformer inference."""
 
 from __future__ import annotations
 
@@ -6,21 +6,21 @@ from pathlib import Path
 
 import torch
 
-from .tokenizer import CharacterTokenizer
+from .bpe_tokenizer import BPETokenizer
 from .transformer import CharacterTransformer
 
 
 ROOT = Path(__file__).resolve().parent.parent
-MODEL_DIR = ROOT / "models" / "fa_transformer"
+MODEL_DIR = ROOT / "models" / "fa_transformer_bpe"
 
 
-def load_model() -> tuple[CharacterTransformer, CharacterTokenizer]:
-    """Load the local Transformer checkpoint and character vocabulary."""
+def load_model() -> tuple[CharacterTransformer, BPETokenizer]:
+    """Load the local BPE Transformer checkpoint and tokenizer."""
     checkpoint_path = MODEL_DIR / "model.pt"
     tokenizer_path = MODEL_DIR / "tokenizer.json"
     if not checkpoint_path.is_file() or not tokenizer_path.is_file():
         raise FileNotFoundError(
-            "مدل Transformer پیدا نشد. ابتدا اجرا کن: "
+            "مدل Transformer با BPE هنوز آموزش داده نشده است. ابتدا اجرا کن: "
             "python -m bamboai.train_transformer"
         )
 
@@ -31,7 +31,7 @@ def load_model() -> tuple[CharacterTransformer, CharacterTokenizer]:
     except TypeError:
         checkpoint = torch.load(checkpoint_path, map_location="cpu")
 
-    tokenizer = CharacterTokenizer.load(tokenizer_path)
+    tokenizer = BPETokenizer.load(tokenizer_path)
     model = CharacterTransformer(
         vocab_size=int(checkpoint["vocab_size"]),
         d_model=int(checkpoint["d_model"]),
@@ -48,7 +48,7 @@ def load_model() -> tuple[CharacterTransformer, CharacterTokenizer]:
 def generate_continuation(
     prompt: str,
     model: CharacterTransformer,
-    tokenizer: CharacterTokenizer,
+    tokenizer: BPETokenizer,
     *,
     max_new_tokens: int = 160,
     temperature: float = 0.8,
