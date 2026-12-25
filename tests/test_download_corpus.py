@@ -38,6 +38,7 @@ class CorpusDownloadTests(unittest.TestCase):
         docs = extract_documents(payload)
         self.assertEqual(len(docs), 1)
         self.assertIn("عنوان اول", docs[0])
+        self.assertNotIn("\\n", docs[0])
 
 
 if __name__ == "__main__":
