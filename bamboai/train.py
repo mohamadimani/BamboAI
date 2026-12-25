@@ -93,7 +93,12 @@ def main() -> None:
     device = torch.device("cpu")
 
     train_text = train_path.read_text(encoding="utf-8")
-    tokenizer = CharacterTokenizer.train([train_text])
+    validation_text = validation_path.read_text(encoding="utf-8")
+
+    # The character inventory is harmless metadata, so build it from both
+    # splits. The model still learns all character-transition patterns only
+    # from train.txt; validation text is never used for gradient updates.
+    tokenizer = CharacterTokenizer.train([train_text, validation_text])
     train_ids = _load_ids(train_path, tokenizer)
     validation_ids = _load_ids(validation_path, tokenizer)
 
