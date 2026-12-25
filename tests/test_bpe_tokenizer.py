@@ -24,6 +24,12 @@ class BPETokenizerTests(unittest.TestCase):
         encoded = self.tokenizer.encode(self.text)
         self.assertLess(len(encoded), plain_characters)
 
+    def test_pre_tokenizer_attaches_spaces_and_normalizes_diacritics(self) -> None:
+        tokenizer = BPETokenizer.train("سلام کتاب", num_merges=0)
+        normalized = "سلام کتاب"
+        self.assertEqual(tokenizer.decode(tokenizer.encode("سلام كِتاب")), normalized)
+        self.assertLess(len(tokenizer.encode(normalized)), len(normalized))
+
     def test_validation_text_does_not_train_merges_but_adds_characters(self) -> None:
         tokenizer = BPETokenizer.train(
             "سلام سلام سلام",
