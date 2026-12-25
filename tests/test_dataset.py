@@ -43,6 +43,7 @@ class DatasetTests(unittest.TestCase):
 
             self.assertEqual(stats["source_files"], 2)
             self.assertEqual(stats["paragraphs"], 4)
+            self.assertEqual(stats["split_seed"], 42)
             self.assertTrue((output / "train.txt").is_file())
             self.assertTrue((output / "validation.txt").is_file())
             self.assertTrue((output / "stats.json").is_file())
@@ -51,6 +52,37 @@ class DatasetTests(unittest.TestCase):
             self.assertTrue(train.strip())
             self.assertTrue(validation.strip())
             self.assertNotEqual(train, validation)
+
+    def test_split_is_reproducible_and_keeps_every_paragraph(self) -> None:
+        with tempfile.TemporaryDirectory() as temp_dir:
+            root = Path(temp_dir)
+            seed = root / "seed.txt"
+            extra = root / "raw"
+            output = root / "processed"
+            extra.mkdir()
+
+            paragraphs = [f"مقاله شماره {index} با متن آزمایشی." for index in range(12)]
+            seed.write_text("\n\n".join(paragraphs[:4]), encoding="utf-8")
+            (extra / "articles.txt").write_text(
+                "\n\n".join(paragraphs[4:]), encoding="utf-8"
+            )
+
+            stats = prepare_corpus(seed, extra, output, 0.25, split_seed=123)
+            first_train = (output / "train.txt").read_text(encoding="utf-8")
+            first_validation = (output / "validation.txt").read_text(encoding="utf-8")
+
+            prepare_corpus(seed, extra, output, 0.25, split_seed=123)
+            second_train = (output / "train.txt").read_text(encoding="utf-8")
+            second_validation = (output / "validation.txt").read_text(encoding="utf-8")
+
+            self.assertEqual(first_train, second_train)
+            self.assertEqual(first_validation, second_validation)
+            self.assertEqual(stats["split_seed"], 123)
+
+            resulting_paragraphs = set(
+                (first_train.strip() + "\n\n" + first_validation.strip()).split("\n\n")
+            )
+            self.assertEqual(resulting_paragraphs, set(paragraphs))
 
     def test_requires_two_paragraphs(self) -> None:
         with tempfile.TemporaryDirectory() as temp_dir:
