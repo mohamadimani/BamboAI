@@ -8,15 +8,15 @@ from __future__ import annotations
 
 import json
 import re
-import unicodedata
 from collections import Counter
 from pathlib import Path
 from typing import Iterable
 
+from .dataset import normalize_persian
+
 
 SPECIAL_TOKENS = ("<pad>", "<unk>", "<bos>", "<eos>")
 TOKENIZER_VERSION = 1
-PERSIAN_TRANSLATION = str.maketrans({"ي": "ی", "ى": "ی", "ك": "ک", "ـ": ""})
 
 
 def _normalize(text: str) -> str:
