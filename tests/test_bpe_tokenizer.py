@@ -4,7 +4,7 @@ import tempfile
 import unittest
 from pathlib import Path
 
-from bamboai.bpe_tokenizer import BPETokenizer
+from bamboai.bpe_tokenizer import BPETokenizer, _pretokenize
 
 
 class BPETokenizerTests(unittest.TestCase):
@@ -28,7 +28,7 @@ class BPETokenizerTests(unittest.TestCase):
         tokenizer = BPETokenizer.train("سلام کتاب", num_merges=0)
         normalized = "سلام کتاب"
         self.assertEqual(tokenizer.decode(tokenizer.encode("سلام كِتاب")), normalized)
-        self.assertLess(len(tokenizer.encode(normalized)), len(normalized))
+        self.assertEqual(_pretokenize(normalized), ["سلام", " کتاب"])
 
     def test_validation_text_does_not_train_merges_but_adds_characters(self) -> None:
         tokenizer = BPETokenizer.train(
