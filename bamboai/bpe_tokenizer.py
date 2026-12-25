@@ -20,7 +20,8 @@ TOKENIZER_VERSION = 1
 
 
 def _normalize(text: str) -> str:
-    return unicodedata.normalize("NFC", text).translate(PERSIAN_TRANSLATION)
+    """Use the exact same Persian normalization as dataset preparation."""
+    return normalize_persian(text)
 
 
 def _pretokenize(text: str) -> list[str]:
