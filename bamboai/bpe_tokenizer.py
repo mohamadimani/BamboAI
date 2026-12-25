@@ -1,6 +1,7 @@
 """A compact byte-free BPE tokenizer for Persian text.
 
-This implementation learns merges from local training text and preserves spaces and punctuation while attaching a leading space to each word.
+This implementation learns merges from local training text and preserves spaces
+and punctuation while attaching a leading space to each word.
 """
 
 from __future__ import annotations
@@ -9,7 +10,7 @@ import json
 import re
 from collections import Counter
 from pathlib import Path
-from typing import Iterable
+from typing import Callable, Iterable
 
 from .dataset import normalize_persian
 
@@ -25,6 +26,41 @@ def _normalize(text: str) -> str:
 
 def _pretokenize(text: str) -> list[str]:
     return re.findall(r" ?[^\s]+|\s+", _normalize(text))
+
+
+def _sample_training_text(text: str, max_chars: int | None) -> str:
+    """Select deterministic, evenly spaced text windows for BPE learning."""
+    if max_chars is None or len(text) <= max_chars:
+        return text
+    if max_chars < 1:
+        raise ValueError("max_train_chars must be positive.")
+
+    segment_count = min(100, max(1, max_chars // 20_000))
+    segment_size = max(
+        1, (max_chars - 2 * (segment_count - 1)) // segment_count
+    )
+    last_start = max(0, len(text) - segment_size)
+    samples: list[str] = []
+
+    for index in range(segment_count):
+        fraction = index / max(1, segment_count - 1)
+        start = round(fraction * last_start)
+
+        # Align the beginning to a whitespace boundary so words are not cut.
+        if start > 0:
+            while start < len(text) and not text[start].isspace():
+                start += 1
+
+        end = min(start + segment_size, len(text))
+        # Align the end too, preserving complete words in each sample.
+        if end < len(text) and not text[end].isspace():
+            while end > start and not text[end - 1].isspace():
+                end -= 1
+
+        if end > start:
+            samples.append(text[start:end])
+
+    return "\n\n".join(samples)
 
 
 def _merge_pair(symbols: list[str], pair: tuple[str, str]) -> list[str]:
@@ -58,8 +94,10 @@ class BPETokenizer:
         if tuple(self.vocabulary[: len(SPECIAL_TOKENS)]) != SPECIAL_TOKENS:
             raise ValueError("Vocabulary must start with the required special tokens.")
         self.merges = [tuple(pair) for pair in merges]
-        if any(len(pair) != 2 or not all(isinstance(part, str) for part in pair)
-               for pair in self.merges):
+        if any(
+            len(pair) != 2 or not all(isinstance(part, str) for part in pair)
+            for pair in self.merges
+        ):
             raise ValueError("Merge rules must contain pairs of strings.")
         self.token_to_id = {
             token: index for index, token in enumerate(self.vocabulary)
@@ -72,24 +110,37 @@ class BPETokenizer:
         *,
         validation_text: str = "",
         num_merges: int = 256,
+        max_train_chars: int | None = None,
+        progress_callback: Callable[[int, int, int], None] | None = None,
     ) -> "BPETokenizer":
-        """Train BPE merges on train_text; validation contributes only base chars."""
+        """Train BPE merges; optional sampling limits work without shrinking the alphabet."""
         if not isinstance(train_text, str) or not train_text.strip():
             raise ValueError("Training text cannot be empty.")
         if not 0 <= num_merges <= 4096:
             raise ValueError("num_merges must be between 0 and 4096.")
+        if max_train_chars is not None and (
+            not isinstance(max_train_chars, int)
+            or isinstance(max_train_chars, bool)
+            or max_train_chars < 1
+        ):
+            raise ValueError("max_train_chars must be a positive integer.")
 
-        train_pretokens = _pretokenize(train_text)
+        normalized_train = _normalize(train_text)
+        normalized_validation = _normalize(validation_text)
+        bpe_training_text = _sample_training_text(
+            normalized_train, max_train_chars
+        )
+        train_pretokens = _pretokenize(bpe_training_text)
         frequencies = Counter(train_pretokens)
         sequences = {
             piece: list(piece)
             for piece in frequencies
         }
 
-        # Include validation-only characters in the alphabet without learning
-        # merge frequencies from validation sequences.
-        alphabet = set(_normalize(train_text))
-        alphabet.update(_normalize(validation_text))
+        # Keep every character from both full splits, even when BPE merges
+        # are learned from a bounded sample of the training split.
+        alphabet = set(normalized_train)
+        alphabet.update(normalized_validation)
         characters = sorted(alphabet)
 
         learned_merges: list[tuple[str, str]] = []
@@ -115,6 +166,9 @@ class BPETokenizer:
             for piece, symbols in sequences.items():
                 if len(symbols) > 1:
                     sequences[piece] = _merge_pair(symbols, best_pair)
+
+            if progress_callback is not None:
+                progress_callback(len(learned_merges), num_merges, best_count)
 
         vocabulary = list(SPECIAL_TOKENS)
         for token in characters:
