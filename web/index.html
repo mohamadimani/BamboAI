@@ -72,13 +72,13 @@
     <main>
       <section class="intro">
         <h1>گفت‌وگو با BamboAI</h1>
-        <p>رابط فارسی آماده است. پیام‌ها روی سیستم خودت ذخیره می‌شوند.<br>موتور هوشمند هنوز در حال توسعه است.</p>
+        <p>مدل محلی BamboAI فعال است.<br>نسخه فعلی متن را ادامه می‌دهد؛ هنوز پاسخ‌گوی معنایی نیست.</p>
       </section>
 
       <section id="messages" class="messages" aria-live="polite">
         <div class="message assistant">
           <span class="message-label">BamboAI</span>
-          سلام! این محیط گفت‌وگوی محلی پروژه است. می‌توانی پیام بفرستی؛ فعلاً پیام‌ها ذخیره می‌شوند و در مرحله بعد موتور هوشمند را به این محیط متصل می‌کنیم.
+          سلام! مدل زبانی آزمایشی BamboAI به این چت متصل شده است. فعلاً می‌تواند ادامه یک متن را تولید کند؛ هنوز معنی سؤال را درک نمی‌کند.
         </div>
       </section>
 
@@ -138,6 +138,7 @@
       input.value = "";
       input.style.height = "auto";
       sendButton.disabled = true;
+      sendButton.textContent = "در حال تولید";
 
       try {
         const response = await fetch("/api/message", {
@@ -147,11 +148,12 @@
         });
         const data = await response.json();
         if (!response.ok) throw new Error(data.error || "ذخیره پیام انجام نشد.");
-        addMessage("assistant", data.notice);
+        addMessage("assistant", data.reply);
       } catch (error) {
         errorEl.textContent = error.message || "خطا در اتصال به سرور محلی.";
       } finally {
         sendButton.disabled = false;
+        sendButton.textContent = "ارسال";
         input.focus();
       }
     });
