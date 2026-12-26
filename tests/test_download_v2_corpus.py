@@ -100,7 +100,8 @@ class DownloadV2CorpusTests(unittest.TestCase):
 
             self.assertEqual(report["records_valid"], 2)
             self.assertEqual(report["duplicate_text_records_after_first"], 1)
-            self.assertEqual(report["html_tag_occurrences_in_text"], 2)
+            # Each of the two duplicate records contains an opening and closing p tag.
+            self.assertEqual(report["html_tag_occurrences_in_text"], 4)
 
     def test_download_file_writes_atomically_and_returns_hash(self) -> None:
         payload = b'{"text":"sample"}\n'
