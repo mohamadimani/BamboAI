@@ -68,6 +68,27 @@ class DatasetTests(unittest.TestCase):
         self.assertNotIn("پیوند به بیرون", cleaned)
         self.assertNotIn("رده:", cleaned)
 
+    def test_flattened_cleaner_preserves_sarde_and_plain_resources(self) -> None:
+        text = (
+            "این مقاله درباره زنبور است و نام علمی آن سرده: Exeirus lateritius است. "
+            "همچنین منابع غذایی زنبور شامل شهد و گرده گل است."
+        )
+        cleaned = clean_flattened_wikipedia_article(text)
+        self.assertIn("سرده:", cleaned)
+        self.assertIn("منابع غذایی", cleaned)
+
+    def test_flattened_cleaner_removes_navigation_and_wikipedia_attribution(self) -> None:
+        article = "این مقاله متن اصلی و معتبر فارسی درباره یک موضوع است. " * 8
+        text = (
+            article
+            + "جستارهای وابسته موضوع مرتبط پانویس منابع Wikipedia contributors, "
+            + '"Example article," Wikipedia, The Free Encyclopedia.'
+        )
+        cleaned = clean_flattened_wikipedia_article(text)
+        self.assertNotIn("جستارهای وابسته", cleaned)
+        self.assertNotIn("پانویس", cleaned)
+        self.assertNotIn("Wikipedia contributors", cleaned)
+
     def test_clean_flattened_article_removes_late_references_without_hard_marker(self) -> None:
         article_body = "این مقاله متن اصلی و معتبر فارسی درباره یک موضوع است. " * 10
         raw = article_body + "منابع و مآخذ فهرست منابع و اطلاعات تکمیلی"
