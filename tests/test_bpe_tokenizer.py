@@ -39,6 +39,16 @@ class BPETokenizerTests(unittest.TestCase):
         )
         self.assertNotIn(tokenizer.unk_id, tokenizer.encode("ژ"))
 
+    def test_additional_alphabet_covers_sft_characters_without_learning_merges(self) -> None:
+        baseline = BPETokenizer.train("سلام سلام سلام", num_merges=12)
+        extended = BPETokenizer.train(
+            "سلام سلام سلام",
+            additional_text_for_alphabet="ژ",
+            num_merges=12,
+        )
+        self.assertEqual(extended.merges, baseline.merges)
+        self.assertNotIn(extended.unk_id, extended.encode("ژ"))
+
     def test_heap_encoder_matches_sequential_merge_reference(self) -> None:
         rng = random.Random(42)
         alphabet = sorted(set(self.text.replace(" ", "")))
