@@ -1,10 +1,12 @@
-"""Train a small Persian BPE-tokenized Transformer from scratch."""
+"""Train or continue a small Persian BPE-tokenized Transformer."""
 
 from __future__ import annotations
 
+import argparse
 import json
 import random
 from pathlib import Path
+from typing import Any
 
 import torch
 from torch import nn
@@ -19,7 +21,7 @@ DATA_DIR = ROOT / "datasets" / "processed" / "fa"
 MODEL_DIR = ROOT / "models" / "fa_transformer_bpe"
 
 EPOCHS = 10
-STEPS_PER_EPOCH = 200
+STEPS_PER_EPOCH = 400
 BATCH_SIZE = 8
 BLOCK_SIZE = 128
 D_MODEL = 96
@@ -27,10 +29,12 @@ N_HEADS = 4
 N_LAYERS = 2
 DROPOUT = 0.1
 LEARNING_RATE = 0.0015
-VALIDATION_STEPS = 40
+RESUME_LEARNING_RATE = 0.0005
+VALIDATION_STEPS = 80
 BPE_MERGES = 256
 BPE_TRAIN_MAX_CHARS = 2_000_000
 SEED = 42
+LOG_INTERVAL = 100
 
 
 def _tokenization_progress(label: str):
@@ -65,6 +69,46 @@ def _load_ids(
     if token_ids.numel() < BLOCK_SIZE + 2:
         raise ValueError(f"Dataset is too short for Transformer training: {path}")
     return token_ids
+
+
+def _model_config(vocab_size: int) -> dict[str, int | float]:
+    return {
+        "vocab_size": vocab_size,
+        "d_model": D_MODEL,
+        "n_heads": N_HEADS,
+        "n_layers": N_LAYERS,
+        "block_size": BLOCK_SIZE,
+        "dropout": DROPOUT,
+    }
+
+
+def _validate_resume_checkpoint(
+    checkpoint: dict[str, Any],
+    tokenizer: BPETokenizer,
+    saved_tokenizer: BPETokenizer,
+) -> None:
+    """Prevent resuming weights with a different vocabulary or architecture."""
+    if (
+        tokenizer.vocabulary != saved_tokenizer.vocabulary
+        or tokenizer.merges != saved_tokenizer.merges
+    ):
+        raise ValueError(
+            "The newly generated BPE tokenizer differs from the saved model tokenizer. "
+            "Do not resume this checkpoint; use a fresh training run."
+        )
+
+    expected = _model_config(tokenizer.vocab_size)
+    mismatches = [
+        key for key, value in expected.items()
+        if checkpoint.get(key) != value
+    ]
+    if mismatches:
+        raise ValueError(
+            "The saved checkpoint architecture is incompatible: "
+            + ", ".join(mismatches)
+        )
+    if "model_state_dict" not in checkpoint or "validation_loss" not in checkpoint:
+        raise ValueError("The saved checkpoint is missing required training state.")
 
 
 def _sample_batch(
@@ -107,8 +151,60 @@ def _evaluate(
     return total_loss / total_tokens
 
 
-def main() -> None:
-    """Train and save the best validation checkpoint."""
+def _load_history(history_path: Path) -> list[dict[str, float | int]]:
+    if not history_path.is_file():
+        return []
+    try:
+        payload = json.loads(history_path.read_text(encoding="utf-8"))
+    except (OSError, json.JSONDecodeError):
+        return []
+    if not isinstance(payload, list):
+        return []
+    return [
+        item for item in payload
+        if isinstance(item, dict)
+        and isinstance(item.get("epoch"), int)
+        and isinstance(item.get("train_loss"), (int, float))
+        and isinstance(item.get("validation_loss"), (int, float))
+    ]
+
+
+def main(argv: list[str] | None = None) -> None:
+    """Train from scratch or continue the compatible local checkpoint."""
+    parser = argparse.ArgumentParser(
+        description="Train the local Persian BPE Transformer."
+    )
+    parser.add_argument("--epochs", type=int, default=EPOCHS)
+    parser.add_argument(
+        "--steps-per-epoch",
+        type=int,
+        default=STEPS_PER_EPOCH,
+        help="Random training batches per epoch (not a full corpus pass).",
+    )
+    parser.add_argument(
+        "--resume",
+        action="store_true",
+        help="Continue from the existing compatible local checkpoint.",
+    )
+    parser.add_argument(
+        "--learning-rate",
+        type=float,
+        default=None,
+        help="Override the default learning rate (0.0005 when resuming).",
+    )
+    parser.add_argument(
+        "--patience",
+        type=int,
+        default=4,
+        help="Stop after this many consecutive epochs without validation improvement.",
+    )
+    args = parser.parse_args(argv)
+
+    if args.epochs < 1 or args.steps_per_epoch < 1 or args.patience < 1:
+        parser.error("--epochs, --steps-per-epoch and --patience must be positive.")
+    if args.learning_rate is not None and args.learning_rate <= 0:
+        parser.error("--learning-rate must be positive.")
+
     train_path = DATA_DIR / "train.txt"
     validation_path = DATA_DIR / "validation.txt"
     if not train_path.is_file() or not validation_path.is_file():
@@ -157,9 +253,46 @@ def main() -> None:
         block_size=BLOCK_SIZE,
         dropout=DROPOUT,
     )
+
+    history_path = MODEL_DIR / "training_history.json"
+    checkpoint_path = MODEL_DIR / "model.pt"
+    tokenizer_path = MODEL_DIR / "tokenizer.json"
+    history = _load_history(history_path) if args.resume else []
+    best_validation_loss = float("inf")
+
+    if args.resume:
+        if not checkpoint_path.is_file() or not tokenizer_path.is_file():
+            parser.error("No saved checkpoint and tokenizer were found to resume.")
+        try:
+            previous_tokenizer = BPETokenizer.load(tokenizer_path)
+            checkpoint = torch.load(
+                checkpoint_path, map_location="cpu", weights_only=True
+            )
+            _validate_resume_checkpoint(
+                checkpoint, tokenizer, previous_tokenizer
+            )
+            model.load_state_dict(checkpoint["model_state_dict"])
+            best_validation_loss = float(checkpoint["validation_loss"])
+        except (OSError, ValueError, KeyError, RuntimeError) as exc:
+            parser.error(f"Cannot safely resume checkpoint: {exc}")
+        print(
+            f"ادامه از مدل ذخیره‌شده؛ بهترین خطای قبلی: "
+            f"{best_validation_loss:.4f}"
+        )
+    else:
+        if checkpoint_path.is_file():
+            print(
+                "هشدار: اجرای بدون --resume از ابتدا شروع می‌شود و "
+                "ممکن است checkpoint قبلی را جایگزین کند."
+            )
+
+    learning_rate = args.learning_rate
+    if learning_rate is None:
+        learning_rate = RESUME_LEARNING_RATE if args.resume else LEARNING_RATE
+
     optimizer = torch.optim.AdamW(
         model.parameters(),
-        lr=LEARNING_RATE,
+        lr=learning_rate,
         weight_decay=0.01,
     )
     criterion = nn.CrossEntropyLoss()
@@ -173,17 +306,23 @@ def main() -> None:
     print(f"پارامترهای مدل: {parameter_count:,}")
     print(f"لایه‌ها: {N_LAYERS} | سرهای توجه: {N_HEADS}")
     print(f"طول زمینه: {BLOCK_SIZE}")
-    print(f"گام‌های هر دوره: {STEPS_PER_EPOCH}")
+    print(f"گام‌های هر دوره: {args.steps_per_epoch}")
+    print(f"نرخ یادگیری: {learning_rate}")
+    print(f"بودجه این اجرا: {args.epochs * args.steps_per_epoch:,} گام")
     print("-" * 58)
 
-    history: list[dict[str, float | int]] = []
-    best_validation_loss = float("inf")
+    stale_epochs = 0
+    first_epoch_number = max(
+        (int(item["epoch"]) for item in history), default=0
+    ) + 1
 
-    for epoch in range(1, EPOCHS + 1):
+    for local_epoch in range(1, args.epochs + 1):
+        epoch_number = first_epoch_number + local_epoch - 1
         model.train()
         total_loss = 0.0
+        interval_loss = 0.0
 
-        for _ in range(STEPS_PER_EPOCH):
+        for step in range(1, args.steps_per_epoch + 1):
             inputs, targets = _sample_batch(
                 train_ids, BATCH_SIZE, BLOCK_SIZE
             )
@@ -196,44 +335,60 @@ def main() -> None:
             loss.backward()
             torch.nn.utils.clip_grad_norm_(model.parameters(), max_norm=1.0)
             optimizer.step()
-            total_loss += loss.item()
 
-        train_loss = total_loss / STEPS_PER_EPOCH
+            total_loss += loss.item()
+            interval_loss += loss.item()
+            if step % LOG_INTERVAL == 0 or step == args.steps_per_epoch:
+                interval_steps = min(LOG_INTERVAL, step % LOG_INTERVAL or LOG_INTERVAL)
+                print(
+                    f"Epoch {epoch_number} | گام {step}/{args.steps_per_epoch} "
+                    f"| loss={interval_loss / interval_steps:.4f}",
+                    flush=True,
+                )
+                interval_loss = 0.0
+
+        train_loss = total_loss / args.steps_per_epoch
         validation_loss = _evaluate(model, validation_ids, criterion)
         history.append(
             {
-                "epoch": epoch,
+                "epoch": epoch_number,
                 "train_loss": round(train_loss, 5),
                 "validation_loss": round(validation_loss, 5),
             }
         )
         print(
-            f"Epoch {epoch:02d}/{EPOCHS} | "
+            f"Epoch {epoch_number} | "
             f"train_loss={train_loss:.4f} | "
             f"validation_loss={validation_loss:.4f}"
         )
 
         if validation_loss < best_validation_loss:
             best_validation_loss = validation_loss
+            stale_epochs = 0
             MODEL_DIR.mkdir(parents=True, exist_ok=True)
-            tokenizer.save(MODEL_DIR / "tokenizer.json")
+            tokenizer.save(tokenizer_path)
             torch.save(
                 {
                     "model_state_dict": model.state_dict(),
-                    "vocab_size": tokenizer.vocab_size,
-                    "d_model": D_MODEL,
-                    "n_heads": N_HEADS,
-                    "n_layers": N_LAYERS,
-                    "block_size": BLOCK_SIZE,
-                    "dropout": DROPOUT,
-                    "epoch": epoch,
+                    **_model_config(tokenizer.vocab_size),
+                    "epoch": epoch_number,
                     "validation_loss": validation_loss,
                 },
-                MODEL_DIR / "model.pt",
+                checkpoint_path,
+            )
+            print("بهترین checkpoint به‌روزرسانی شد.")
+        else:
+            stale_epochs += 1
+            print(
+                f"بهبودی در اعتبارسنجی دیده نشد ({stale_epochs}/{args.patience})."
             )
 
+        if stale_epochs >= args.patience:
+            print("توقف زودهنگام: خطای اعتبارسنجی بهبود پیدا نکرد.")
+            break
+
     MODEL_DIR.mkdir(parents=True, exist_ok=True)
-    (MODEL_DIR / "training_history.json").write_text(
+    history_path.write_text(
         json.dumps(history, ensure_ascii=False, indent=2) + "\n",
         encoding="utf-8",
     )
