@@ -156,7 +156,7 @@ def clean_flattened_wikipedia_article(text: str) -> str:
     # Wikipedia records. They are only treated as footer markers when late
     # enough in the article to avoid removing ordinary explanatory prose.
     navigation_pattern = re.compile(
-        r"(?<!\w)(?:جستارهای وابسته|پانویس|نگارخانه|"
+        r"(?<!\w)(?:جستارهای وابسته|منابع و مآخذ|پانویس|نگارخانه|"
         r"پیوندهای بیرونی|مطالعه بیشتر|کتاب‌شناسی)(?!\w)"
     )
     minimum_navigation_start = int(len(text) * 0.30)
