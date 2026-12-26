@@ -175,6 +175,7 @@ def prepare_sft_dataset(
     output_dir: str | Path = OUTPUT_DIR,
     *,
     validation_ratio: float = DEFAULT_VALIDATION_RATIO,
+    test_ratio: float = 0.1,
     seed: int = DEFAULT_SEED,
     force: bool = False,
 ) -> dict[str, Any]:
@@ -258,7 +259,7 @@ def prepare_sft_dataset(
                     accepted_review_flagged += 1
 
     train, validation, test = _split_by_conversation(
-        accepted, validation_ratio, seed
+        accepted, validation_ratio, seed, test_ratio
     )
 
     destination.mkdir(parents=True, exist_ok=True)
@@ -320,6 +321,7 @@ def prepare_sft_dataset(
         },
         "split_seed": seed,
         "validation_ratio_target": validation_ratio,
+        "test_ratio_target": test_ratio,
         "train_sha256": sha256_file(destination / "train.jsonl"),
         "validation_sha256": sha256_file(destination / "validation.jsonl"),
         "test_sha256": sha256_file(destination / "test.jsonl"),
@@ -350,6 +352,7 @@ def main(argv: list[str] | None = None) -> None:
     parser.add_argument("--source", type=Path, default=RAW_PATH)
     parser.add_argument("--output-dir", type=Path, default=OUTPUT_DIR)
     parser.add_argument("--validation-ratio", type=float, default=DEFAULT_VALIDATION_RATIO)
+    parser.add_argument("--test-ratio", type=float, default=0.1)
     parser.add_argument("--seed", type=int, default=DEFAULT_SEED)
     parser.add_argument("--force", action="store_true")
     args = parser.parse_args(argv)
@@ -359,6 +362,7 @@ def main(argv: list[str] | None = None) -> None:
             args.source,
             args.output_dir,
             validation_ratio=args.validation_ratio,
+            test_ratio=args.test_ratio,
             seed=args.seed,
             force=args.force,
         )
