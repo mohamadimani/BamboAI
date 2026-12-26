@@ -12,7 +12,7 @@ from typing import Any
 import torch
 from torch.nn import functional as F
 
-from .bpe_tokenizer import BPETokenizer
+from .bpe_tokenizer import BPETokenizer, SPECIAL_TOKENS
 from .model_config_v2 import ModelConfigV2
 from .transformer_v2 import TransformerV2
 
@@ -26,6 +26,7 @@ TOKENIZER_PATH = PRETRAIN_DIR / "tokenizer.json"
 TRAIN_PATH = DATA_DIR / "train.jsonl"
 VALIDATION_PATH = DATA_DIR / "validation.jsonl"
 TEST_PATH = DATA_DIR / "test.jsonl"
+USER_ID = SPECIAL_TOKENS.index("<user>")
 
 
 def sha256_file(path: Path) -> str:
@@ -86,6 +87,31 @@ def load_examples(
     return examples
 
 
+def fit_example(
+    ids: list[int],
+    mask: list[bool],
+    block_size: int,
+) -> tuple[list[int], list[bool]] | None:
+    """Fit a conversation into the context without ever losing the question.
+
+    Oldest turns are dropped first. If the last turn alone is too long, the end
+    of its answer is cut. None means no answer token would fit after the prompt.
+    """
+    limit = block_size + 1  # inputs and targets are shifted by one
+    if len(ids) <= limit:
+        return ids, mask
+    turns = [index for index, token in enumerate(ids) if token == USER_ID]
+    if not turns:
+        return None
+    start = next(
+        (turn for turn in turns if 1 + len(ids) - turn <= limit), turns[-1]
+    )
+    ids = ids[:1] + ids[start:]  # keep <bos>
+    mask = mask[:1] + mask[start:]
+    ids, mask = ids[:limit], mask[:limit]
+    return (ids, mask) if any(mask) else None
+
+
 def collate_batch(
     examples: list[tuple[list[int], list[bool]]],
     *,
@@ -100,8 +126,10 @@ def collate_batch(
     for ids, mask in examples:
         if len(ids) != len(mask):
             raise ValueError("Token sequence and target mask lengths differ.")
-        ids = ids[-(block_size + 1):]
-        mask = mask[-(block_size + 1):]
+        fitted = fit_example(ids, mask, block_size)
+        if fitted is None:
+            raise ValueError("The prompt alone does not fit in the context.")
+        ids, mask = fitted
         if len(ids) < 2:
             raise ValueError("Conversation is too short after truncation.")
         clipped.append((ids, mask))
@@ -156,6 +184,7 @@ def evaluate_sft(
 ) -> tuple[float, int]:
     previous_mode = model.training
     model.eval()
+    examples = [e for e in examples if fit_example(*e, block_size) is not None]
     total_loss = 0.0
     total_targets = 0
     for start in range(0, len(examples), batch_size):
@@ -189,7 +218,10 @@ def main(argv: list[str] | None = None) -> None:
     parser.add_argument("--test", type=Path, default=TEST_PATH)
     parser.add_argument("--output-dir", type=Path, default=OUTPUT_DIR)
     parser.add_argument("--epochs", type=int, default=5)
-    parser.add_argument("--steps-per-epoch", type=int, default=200)
+    parser.add_argument("--steps-per-epoch", type=int, default=0,
+                        help="Optimizer steps per epoch; 0 means one full pass.")
+    parser.add_argument("--grad-accum", type=int, default=8)
+    parser.add_argument("--warmup-steps", type=int, default=100)
     parser.add_argument("--batch-size", type=int, default=1)
     parser.add_argument("--learning-rate", type=float, default=1e-4)
     parser.add_argument("--patience", type=int, default=3)
@@ -198,9 +230,11 @@ def main(argv: list[str] | None = None) -> None:
     parser.add_argument("--force", action="store_true")
     args = parser.parse_args(argv)
 
-    if min(args.epochs, args.steps_per_epoch, args.batch_size,
+    if args.steps_per_epoch < 0 or args.warmup_steps < 0:
+        parser.error("steps-per-epoch and warmup-steps cannot be negative.")
+    if min(args.epochs, args.batch_size, args.grad_accum,
            args.patience, args.threads) < 1:
-        parser.error("epochs, steps-per-epoch, batch-size, patience and threads must be positive.")
+        parser.error("epochs, batch-size, grad-accum, patience and threads must be positive.")
     if args.learning_rate <= 0:
         parser.error("--learning-rate must be positive.")
     for path in (args.pretrained, args.tokenizer, args.train,
@@ -241,6 +275,18 @@ def main(argv: list[str] | None = None) -> None:
 
         train_examples = load_examples(args.train, tokenizer)
         validation_examples = load_examples(args.validation, tokenizer)
+        loaded = len(train_examples)
+        train_examples = [
+            e for e in train_examples
+            if fit_example(*e, config.block_size) is not None
+        ]
+        if not train_examples:
+            raise ValueError("No training conversation fits in the context.")
+        steps_per_epoch = args.steps_per_epoch or -(
+            -len(train_examples) // (args.batch_size * args.grad_accum)
+        )
+        global_step = 0
+        queue: list[int] = []  # shuffled indices not yet used
         train_sha = sha256_file(args.train)
         validation_sha = sha256_file(args.validation)
         test_sha = sha256_file(args.test)  # Hold-out fingerprint only; never loaded for selection.
@@ -256,6 +302,8 @@ def main(argv: list[str] | None = None) -> None:
         print("BamboAI V2.1 | SFT با ماسک پاسخ دستیار")
         print(f"Train conversations: {len(train_examples):,}")
         print(f"Validation conversations: {len(validation_examples):,}")
+        print(f"Skipped (prompt too long): {loaded - len(train_examples):,}")
+        print(f"Optimizer steps per epoch: {steps_per_epoch:,}")
         print("Test مستقل فقط fingerprint شده و در انتخاب checkpoint استفاده نمی‌شود.")
         print(f"Learning rate تازه: {args.learning_rate:.7g}")
         print("-" * 60, flush=True)
@@ -264,27 +312,44 @@ def main(argv: list[str] | None = None) -> None:
             model.train()
             running_loss = 0.0
             running_targets = 0
-            for step in range(1, args.steps_per_epoch + 1):
-                indices = torch.randint(
-                    0, len(train_examples), (args.batch_size,), generator=generator
-                ).tolist()
-                batch = [train_examples[index] for index in indices]
-                inputs, targets, mask = collate_batch(
-                    batch, block_size=config.block_size, pad_id=pad_id
-                )
+            for step in range(1, steps_per_epoch + 1):
                 optimizer.zero_grad(set_to_none=True)
-                logits = model(inputs)
-                loss, target_count = assistant_only_loss(logits, targets, mask)
-                loss.backward()
+                step_loss = 0.0
+                step_targets = 0
+                for _ in range(args.grad_accum):
+                    if not queue:
+                        queue = torch.randperm(
+                            len(train_examples), generator=generator
+                        ).tolist()
+                    indices, queue = queue[:args.batch_size], queue[args.batch_size:]
+                    inputs, targets, mask = collate_batch(
+                        [train_examples[index] for index in indices],
+                        block_size=config.block_size, pad_id=pad_id,
+                    )
+                    logits = model(inputs)
+                    loss, target_count = assistant_only_loss(logits, targets, mask)
+                    (loss * target_count).backward()
+                    step_loss += float(loss.item()) * target_count
+                    step_targets += target_count
+                    # Stop at the end of a full pass so no example repeats in it.
+                    if not queue and not args.steps_per_epoch:
+                        break
+                for parameter in model.parameters():
+                    if parameter.grad is not None:
+                        parameter.grad /= step_targets  # token-weighted mean
                 torch.nn.utils.clip_grad_norm_(model.parameters(), max_norm=1.0)
+                global_step += 1
+                warmup = min(1.0, global_step / max(1, args.warmup_steps))
+                for group in optimizer.param_groups:
+                    group["lr"] = args.learning_rate * warmup
                 optimizer.step()
 
-                running_loss += float(loss.item()) * target_count
-                running_targets += target_count
-                if step == 1 or step % 50 == 0 or step == args.steps_per_epoch:
+                running_loss += step_loss
+                running_targets += step_targets
+                if step == 1 or step % 50 == 0 or step == steps_per_epoch:
                     print(
-                        f"Epoch {epoch} | گام {step}/{args.steps_per_epoch} "
-                        f"| assistant_loss={loss.item():.4f}",
+                        f"Epoch {epoch} | گام {step}/{steps_per_epoch} "
+                        f"| assistant_loss={step_loss / step_targets:.4f}",
                         flush=True,
                     )
 
