@@ -404,6 +404,7 @@ def main(argv: list[str] | None = None) -> None:
 
     MODEL_DIR.mkdir(parents=True, exist_ok=True)
     torch.set_num_threads(args.threads)
+    torch.manual_seed(SEED)
     train_text = TRAIN_PATH.read_text(encoding="utf-8")
     validation_text = VALIDATION_PATH.read_text(encoding="utf-8")
     tokenizer = _load_or_train_v2_tokenizer(
@@ -424,6 +425,7 @@ def main(argv: list[str] | None = None) -> None:
     tokenizer_sha = _sha256_file(TOKENIZER_PATH)
     train_sha = _sha256_file(TRAIN_PATH)
     validation_sha = _sha256_file(VALIDATION_PATH)
+    test_sha = _sha256_file(TEST_PATH)
 
     optimizer = torch.optim.AdamW(
         model.parameters(), lr=DEFAULT_LEARNING_RATE, weight_decay=0.1
