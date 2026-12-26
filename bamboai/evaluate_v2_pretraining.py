@@ -6,6 +6,7 @@ import argparse
 import hashlib
 import json
 import math
+import time
 from pathlib import Path
 from typing import Any
 
@@ -99,8 +100,24 @@ def evaluate_ids(
     # Group windows by length so the final partial full-split window can be
     # batched separately without padding or changing the evaluation targets.
     lengths = sorted({length for _, length in windows})
+    grouped_starts = {
+        length: [start for start, size in windows if size == length]
+        for length in lengths
+    }
+    total_batches = sum(
+        math.ceil(len(starts) / batch_size)
+        for starts in grouped_starts.values()
+    )
+    completed_batches = 0
+    started_at = time.perf_counter()
+
+    print(
+        f"شروع ارزیابی: {len(windows):,} پنجره در "
+        f"{total_batches:,} batch | batch size={batch_size}",
+        flush=True,
+    )
     for length in lengths:
-        starts = [start for start, size in windows if size == length]
+        starts = grouped_starts[length]
         for offset in range(0, len(starts), batch_size):
             batch_starts = starts[offset : offset + batch_size]
             inputs = torch.stack(
@@ -119,6 +136,29 @@ def evaluate_ids(
                 (flat_logits.argmax(dim=-1) == flat_targets).sum().item()
             )
             total_tokens += flat_targets.numel()
+            completed_batches += 1
+
+            progress_interval = max(1, total_batches // 50)
+            if (
+                completed_batches == 1
+                or completed_batches % progress_interval == 0
+                or completed_batches == total_batches
+            ):
+                elapsed = max(time.perf_counter() - started_at, 1e-9)
+                speed = total_tokens / elapsed
+                remaining_batches = total_batches - completed_batches
+                eta_seconds = (
+                    remaining_batches * (elapsed / completed_batches)
+                )
+                percent = completed_batches * 100 / total_batches
+                print(
+                    f"ارزیابی V2: {percent:5.1f}% "
+                    f"({completed_batches:,}/{total_batches:,} batch) | "
+                    f"{total_tokens:,} توکن | "
+                    f"{speed:,.0f} توکن/ثانیه | "
+                    f"زمان باقی‌مانده تقریبی: {eta_seconds / 60:.1f} دقیقه",
+                    flush=True,
+                )
 
     if total_tokens == 0:
         raise ValueError("No validation targets were evaluated.")
