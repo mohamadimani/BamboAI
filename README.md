@@ -208,3 +208,55 @@ BamboAI/
 5. Improve local memory, tools and agent behavior.
 
 The goal is to understand and own each core component. BamboAI is not expected to match large commercial language models on this hardware.
+
+
+## V2.1 local pipeline (separate from the legacy V2 pilot)
+
+Prepare the new pretraining splits from the previously audited raw Digiato shard:
+
+```powershell
+python -m bamboai.prepare_v2_pretraining
+```
+
+This creates `datasets/processed_v2_1/fa/pretraining/{train,validation,test}.txt` and JSONL files, adds a literal `<eos>` document boundary, records exact and conservative near-duplicate removals, and writes a source/hash report. The output is separate: the existing `processed_v2` data and `models/fa_transformer_v2` checkpoint are not modified.
+
+Prepare the reviewed conversational pilot into grouped train/validation/test splits:
+
+```powershell
+python -m bamboai.prepare_v2_sft
+```
+
+The V2.1 tokenizer reserves atomic `<user>`, `<assistant>`, `<end>`, and `<eos>` markers. Its BPE merge ceiling is 16,384; the V2.1 trainer defaults to 8,192 merges (the resulting vocabulary depends on the corpus and is not guaranteed to reach 8k).
+
+Start a new V2.1 CPU pilot:
+
+```powershell
+python -m bamboai.train_v2_pretraining --profile cpu_pilot --epochs 1 --steps-per-epoch 500 --batch-size 1
+```
+
+Continue the same run (keep the original `--steps-per-epoch` value):
+
+```powershell
+python -m bamboai.train_v2_pretraining --profile cpu_pilot --resume --epochs 1 --steps-per-epoch 500 --batch-size 1
+```
+
+Resume verifies the model config, tokenizer SHA-256, train/validation/test data hashes, and restores optimizer and RNG states. It preserves the saved LR schedule unless an explicit `--learning-rate`, `--warmup-steps`, or `--schedule-total-steps` override is supplied. `last.pt` is saved every 250 steps by default; `best.pt` is updated only when fixed-window validation improves. Epochs are still configured optimizer-step groups, **not full passes through the corpus**.
+
+Evaluate every token of the new validation or held-out test split:
+
+```powershell
+python -m bamboai.evaluate_v2_pretraining --split validation --max-tokens 0 --batch-size 4
+python -m bamboai.evaluate_v2_pretraining --split test --max-tokens 0 --batch-size 4
+```
+
+The report includes token-weighted Loss, Perplexity, Top-1 accuracy, and estimated bits-per-character when the paired JSONL metadata is available. Keep the test split untouched until model selection is complete.
+
+After V2.1 pretraining is trained and selected, start assistant-only SFT (fresh optimizer; loss only on assistant response tokens and assistant `<end>`):
+
+```powershell
+python -m bamboai.train_v2_sft
+```
+
+The SFT trainer reads its test split only to record a SHA-256 fingerprint; it does not use test examples for training or checkpoint selection. The fixed 100-prompt manual benchmark and scoring guide are in `evaluation/`.
+
+**Important source limitation:** Digiato is heavily technology/news weighted and its declared CC BY-NC-SA 4.0 terms are non-commercial. It is a pilot source, not a sufficient general-purpose corpus and not a basis for a commercial release without separate rights. The Persian-GK SFT dataset is also provisional; heuristic filtering is not factual verification. Add broader sources only after source-level rights, provenance and quality review.
