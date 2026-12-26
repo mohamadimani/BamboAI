@@ -11,6 +11,7 @@ from typing import Any
 import torch
 from torch.nn import functional as F
 
+from .token_cache import load_or_encode_token_ids
 from .transformer_runtime import load_model
 
 
@@ -69,6 +70,16 @@ def evaluate_ids(model: Any, token_ids: torch.Tensor) -> dict[str, float | int]:
     }
 
 
+def _tokenization_progress(current: int, total: int) -> None:
+    if total:
+        percent = current * 100 // total
+        print(
+            f"پیشرفت توکن‌سازی اعتبارسنجی: {percent}% "
+            f"({current:,}/{total:,} کاراکتر)",
+            flush=True,
+        )
+
+
 def main() -> None:
     parser = argparse.ArgumentParser(
         description="Evaluate the trained BamboAI Persian BPE Transformer."
@@ -95,8 +106,17 @@ def main() -> None:
 
     try:
         model, tokenizer = load_model()
-        text = args.validation.read_text(encoding="utf-8")
-        token_ids = torch.tensor(tokenizer.encode(text), dtype=torch.long)
+        print("در حال آماده‌سازی توکن‌های اعتبارسنجی...")
+        token_ids, cache_hit = load_or_encode_token_ids(
+            args.validation,
+            tokenizer,
+            "validation",
+            progress_callback=_tokenization_progress,
+        )
+        if cache_hit:
+            print("توکن‌های اعتبارسنجی از حافظه محلی بارگذاری شدند.")
+        else:
+            print("توکن‌های اعتبارسنجی ساخته و ذخیره شدند.")
         metrics = evaluate_ids(model, token_ids)
     except (OSError, ValueError, KeyError, RuntimeError) as exc:
         parser.error(str(exc))
