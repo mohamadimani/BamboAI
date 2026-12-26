@@ -67,7 +67,7 @@ To continue training from the existing checkpoint without starting from random w
 python -m bamboai.train_transformer --resume
 \`\`\`
 
-Resume verifies that the saved tokenizer and model architecture match the current run. It uses a lower default learning rate (0.0005), preserves the previous best checkpoint if validation does not improve, and stops after four consecutive epochs without improvement. Use \`--epochs\`, \`--steps-per-epoch\`, \`--learning-rate\` or \`--patience\` to tune the continuation. A run without \`--resume\` starts from scratch and may replace the existing checkpoint.
+Resume loads the exact tokenizer saved with the checkpoint; it does not retrain BPE or create a new vocabulary. This is required because the embedding rows are tied to the checkpoint's token IDs. It verifies tokenizer and model compatibility before loading the saved weights. Resume uses a lower default learning rate (0.0005), preserves the previous best checkpoint if validation does not improve, and stops after four consecutive epochs without improvement. Use \`--epochs\`, \`--steps-per-epoch\`, \`--learning-rate\` or \`--patience\` to tune the continuation. A run without \`--resume\` starts from scratch and may replace the existing checkpoint.
 
 The BPE Transformer artifacts are saved under \`models/fa_transformer_bpe/\`:
 - \`model.pt\` — model weights and configuration
