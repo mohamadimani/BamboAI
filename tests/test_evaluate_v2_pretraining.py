@@ -40,18 +40,23 @@ class EvaluateV2PretrainingTests(unittest.TestCase):
 
     def test_evaluation_returns_all_metrics(self):
         ids = torch.randint(4, 32, (257,))
-        metrics = evaluate_ids(self.model, ids, max_tokens=40, batch_size=2)
+        metrics = evaluate_ids(
+            self.model, ids, max_tokens=40, batch_size=2,
+            source_character_count=500,
+        )
         self.assertEqual(metrics["tokens_evaluated"], 40)
         self.assertGreater(metrics["loss"], 0.0)
         self.assertGreater(metrics["perplexity"], 1.0)
         self.assertGreaterEqual(metrics["top1_accuracy"], 0.0)
         self.assertLessEqual(metrics["top1_accuracy"], 1.0)
+        self.assertGreater(metrics["bits_per_character"], 0.0)
+        self.assertTrue(metrics["bpc_is_estimated"])
 
     def test_full_evaluation_covers_all_targets(self):
         ids = torch.randint(4, 32, (101,))
         metrics = evaluate_ids(self.model, ids, max_tokens=0, batch_size=3)
         self.assertEqual(metrics["tokens_evaluated"], 100)
-        self.assertEqual(metrics["evaluation_scope"], "full_validation")
+        self.assertEqual(metrics["evaluation_scope"], "full_validation_or_test")
 
     def test_rejects_invalid_inputs(self):
         with self.assertRaises(ValueError):
