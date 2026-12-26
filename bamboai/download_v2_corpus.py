@@ -240,6 +240,11 @@ def update_manifest(
     if not isinstance(payload, dict) or not isinstance(payload.get("sources"), list):
         raise ValueError("The V2 source manifest has an invalid structure.")
 
+    try:
+        local_path = path.resolve().relative_to(ROOT.resolve()).as_posix()
+    except ValueError:
+        local_path = path.resolve().as_posix()
+
     entry = {
         "source_id": "digiato",
         "dataset_id": DATASET_ID,
@@ -249,7 +254,7 @@ def update_manifest(
         "commercial_use": "not permitted under the declared CC BY-NC-SA 4.0 terms",
         "part": part,
         "download_url": f"{DOWNLOAD_BASE}/{PARTS[part]}",
-        "local_path": path.relative_to(ROOT).as_posix(),
+        "local_path": local_path,
         "retrieved_at_utc": datetime.now(timezone.utc).isoformat(),
         **download_info,
         "audit": audit,
