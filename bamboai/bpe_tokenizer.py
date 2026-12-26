@@ -117,6 +117,7 @@ class BPETokenizer:
         train_text: str,
         *,
         validation_text: str = "",
+        additional_text_for_alphabet: str = "",
         num_merges: int = 256,
         max_train_chars: int | None = None,
         include_chat_tokens: bool = False,
@@ -136,6 +137,7 @@ class BPETokenizer:
 
         normalized_train = _normalize(train_text)
         normalized_validation = _normalize(validation_text)
+        normalized_additional = _normalize(additional_text_for_alphabet)
         bpe_training_text = _sample_training_text(
             normalized_train, max_train_chars
         )
@@ -150,6 +152,7 @@ class BPETokenizer:
         # are learned from a bounded sample of the training split.
         alphabet = set(normalized_train)
         alphabet.update(normalized_validation)
+        alphabet.update(normalized_additional)
         characters = sorted(alphabet)
 
         learned_merges: list[tuple[str, str]] = []
