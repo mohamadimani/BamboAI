@@ -51,7 +51,7 @@ PROFILES: dict[str, dict[str, int | float]] = {
     "target_100m": {
         "d_model": 768,
         "n_heads": 12,
-        "n_layers": 13,
+        "n_layers": 14,
         "block_size": 512,
         "dropout": 0.1,
     },
