@@ -5,6 +5,8 @@ from __future__ import annotations
 import json
 import tempfile
 import unittest
+from email.message import Message
+from urllib.error import HTTPError
 from pathlib import Path
 from unittest.mock import patch
 
@@ -78,6 +80,37 @@ class DownloadV2InstructionsTests(unittest.TestCase):
                 report["rejected_by_reason"]["invalid_message_count"],
                 1,
             )
+
+    def test_get_json_retries_rate_limit_using_retry_after(self) -> None:
+        class FakeResponse:
+            def __enter__(self):
+                return self
+
+            def __exit__(self, exc_type, exc_value, traceback):
+                return False
+
+            def read(self) -> bytes:
+                return b'{"ok": true}'
+
+        headers = Message()
+        headers["Retry-After"] = "3"
+        rate_limit = HTTPError(
+            "https://datasets-server.huggingface.co/rows",
+            429,
+            "Too Many Requests",
+            headers,
+            None,
+        )
+
+        with (
+            patch.object(chat, "urlopen", side_effect=[rate_limit, rate_limit, FakeResponse()]) as mocked,
+            patch.object(chat.time, "sleep") as sleep,
+        ):
+            result = chat._get_json("https://datasets-server.huggingface.co/rows")
+
+        self.assertEqual(result, {"ok": True})
+        self.assertEqual(mocked.call_count, 3)
+        self.assertEqual([call.args[0] for call in sleep.call_args_list], [3, 3])
 
     def test_download_writes_jsonl_and_provenance_manifest(self) -> None:
         with tempfile.TemporaryDirectory() as temp_dir:
