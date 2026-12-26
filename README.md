@@ -11,6 +11,10 @@ BamboAI is a **local-first AI project** built step by step: first the agent infr
 
 ## Current milestone
 
+**V2 legacy pilot:** The original V2 checkpoint (10.89M parameters, 512-BPE pilot vocabulary, Epoch 16) is preserved for historical comparison. It was trained on a technology/news-only Digiato sample and must not be presented as a general-purpose assistant. Its final full-validation baseline is Loss 3.0992, PPL 22.18, Top-1 26.55% over 3,007,740 next-token targets.
+
+**V2.1 — isolated corrected pipeline:** New tokenizer, corpus outputs, checkpoints and SFT outputs use separate `processed_v2_1` and `models/fa_transformer_v2_1*` paths. Do not resume a legacy V2 checkpoint with V2.1. The V2.1 pretraining pipeline adds explicit document EOS markers, train/validation/test splits, conservative near-duplicate filtering, deterministic validation windows, RNG-aware mid-epoch resume, optimizer/scheduler restoration, periodic checkpoints, and separate `last.pt` / `best.pt` files.
+
 **Milestone 4 — Subword-tokenized Persian Transformer**
 - Persian text preparation and a character-level tokenizer baseline.
 - A locally trained BPE tokenizer that learns frequent character sequences from training text.
