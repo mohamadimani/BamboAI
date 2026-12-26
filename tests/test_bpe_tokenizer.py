@@ -1,10 +1,11 @@
 """Tests for BamboAI's local BPE tokenizer."""
 
+import random
 import tempfile
 import unittest
 from pathlib import Path
 
-from bamboai.bpe_tokenizer import BPETokenizer, _pretokenize
+from bamboai.bpe_tokenizer import BPETokenizer, _merge_pair, _pretokenize
 
 
 class BPETokenizerTests(unittest.TestCase):
@@ -37,6 +38,36 @@ class BPETokenizerTests(unittest.TestCase):
             num_merges=10,
         )
         self.assertNotIn(tokenizer.unk_id, tokenizer.encode("ژ"))
+
+    def test_heap_encoder_matches_sequential_merge_reference(self) -> None:
+        rng = random.Random(42)
+        alphabet = sorted(set(self.text.replace(" ", "")))
+
+        for _ in range(200):
+            piece = "".join(
+                rng.choice(alphabet) for _ in range(rng.randint(1, 18))
+            )
+            symbols = list(piece)
+            for pair in self.tokenizer.merges:
+                symbols = _merge_pair(symbols, pair)
+            expected = [
+                self.tokenizer.token_to_id.get(symbol, self.tokenizer.unk_id)
+                for symbol in symbols
+            ]
+            self.assertEqual(self.tokenizer.encode(piece), expected)
+
+    def test_encode_reports_progress(self) -> None:
+        reports: list[tuple[int, int]] = []
+        text = "سلام " * 120_000
+        encoded = self.tokenizer.encode(
+            text,
+            progress_callback=lambda current, total: reports.append(
+                (current, total)
+            ),
+        )
+        self.assertTrue(encoded)
+        self.assertTrue(reports)
+        self.assertEqual(reports[-1], (len(text), len(text)))
 
     def test_bounded_sample_keeps_full_alphabet_and_reports_progress(self) -> None:
         progress: list[tuple[int, int, int]] = []
