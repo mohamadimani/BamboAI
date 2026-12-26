@@ -106,7 +106,7 @@ class BPETokenizerTests(unittest.TestCase):
 
     def test_reserved_chat_markers_are_atomic_tokens(self) -> None:
         text = "پرسش: <user>سلام<end><assistant>درود<end><eos>"
-        tokenizer = BPETokenizer.train(text, num_merges=0)
+        tokenizer = BPETokenizer.train(text, num_merges=0, include_chat_tokens=True)
         encoded = tokenizer.encode(text)
         self.assertIn(tokenizer.token_to_id["<user>"], encoded)
         self.assertIn(tokenizer.token_to_id["<assistant>"], encoded)
@@ -115,7 +115,9 @@ class BPETokenizerTests(unittest.TestCase):
         self.assertEqual(tokenizer.decode(encoded), "پرسش: سلامدرود")
 
     def test_new_tokenizer_keeps_required_reserved_token_prefix(self) -> None:
-        tokenizer = BPETokenizer.train("سلام <user>درود", num_merges=0)
+        tokenizer = BPETokenizer.train(
+            "سلام <user>درود", num_merges=0, include_chat_tokens=True
+        )
         self.assertEqual(tuple(tokenizer.vocabulary[:len(SPECIAL_TOKENS)]), SPECIAL_TOKENS)
 
     def test_rejects_merge_count_above_supported_limit(self) -> None:
