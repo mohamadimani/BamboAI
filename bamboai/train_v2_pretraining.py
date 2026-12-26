@@ -26,6 +26,7 @@ CACHE_DIR = MODEL_DIR / "token_cache"
 TRAIN_PATH = DATA_DIR / "train.txt"
 VALIDATION_PATH = DATA_DIR / "validation.txt"
 TEST_PATH = DATA_DIR / "test.txt"
+SFT_TRAIN_PATH = ROOT / "datasets" / "processed_v2_1" / "fa" / "instructions" / "train.jsonl"
 TOKENIZER_PATH = MODEL_DIR / "tokenizer.json"
 LAST_CHECKPOINT_PATH = MODEL_DIR / "last.pt"
 BEST_CHECKPOINT_PATH = MODEL_DIR / "best.pt"
@@ -71,6 +72,7 @@ def _load_or_train_v2_tokenizer(
     validation_text: str,
     tokenizer_path: Path,
     *,
+    additional_text_for_alphabet: str,
     merges: int,
     max_train_chars: int,
     force: bool,
@@ -86,6 +88,7 @@ def _load_or_train_v2_tokenizer(
     tokenizer = BPETokenizer.train(
         train_text,
         validation_text=validation_text,
+        additional_text_for_alphabet=additional_text_for_alphabet,
         num_merges=merges,
         max_train_chars=max_train_chars,
         include_chat_tokens=True,
@@ -103,6 +106,34 @@ def _load_or_train_v2_tokenizer(
     tokenizer.save(temporary)
     temporary.replace(tokenizer_path)
     return tokenizer
+
+
+
+def _read_sft_training_text(path: Path) -> str:
+    """Read only SFT training messages for tokenizer character coverage."""
+    contents: list[str] = []
+    with path.open("r", encoding="utf-8") as stream:
+        for line_number, line in enumerate(stream, start=1):
+            if not line.strip():
+                continue
+            try:
+                row = json.loads(line)
+            except json.JSONDecodeError as exc:
+                raise ValueError(f"Invalid SFT JSONL at line {line_number}: {exc}") from exc
+            messages = row.get("messages") if isinstance(row, dict) else None
+            if not isinstance(messages, list):
+                raise ValueError(f"Invalid SFT conversation at line {line_number}.")
+            for message in messages:
+                if (
+                    not isinstance(message, dict)
+                    or message.get("role") not in ("user", "assistant")
+                    or not isinstance(message.get("content"), str)
+                ):
+                    raise ValueError(f"Invalid SFT message at line {line_number}.")
+                contents.append(message["content"])
+    if not contents:
+        raise ValueError(f"No SFT training message text found in {path}.")
+    return "\\n".join(contents)
 
 
 def _load_token_ids(
@@ -397,7 +428,7 @@ def main(argv: list[str] | None = None) -> None:
     if args.resume and args.force:
         parser.error("--resume and --force cannot be used together.")
 
-    required = (TRAIN_PATH, VALIDATION_PATH, TEST_PATH)
+    required = (TRAIN_PATH, VALIDATION_PATH, TEST_PATH, SFT_TRAIN_PATH)
     if any(not path.is_file() for path in required):
         parser.error(
             "V2.1 train/validation/test files are missing. Run "
@@ -416,13 +447,26 @@ def main(argv: list[str] | None = None) -> None:
     torch.manual_seed(SEED)
     train_text = TRAIN_PATH.read_text(encoding="utf-8")
     validation_text = VALIDATION_PATH.read_text(encoding="utf-8")
+    instruction_training_text = _read_sft_training_text(SFT_TRAIN_PATH)
     tokenizer = _load_or_train_v2_tokenizer(
         train_text,
         validation_text,
         TOKENIZER_PATH,
+        additional_text_for_alphabet=instruction_training_text,
         merges=args.bpe_merges,
         max_train_chars=args.bpe_max_chars,
         force=args.force,
+    )
+    instruction_ids = tokenizer.encode(instruction_training_text)
+    unknown_instruction_tokens = sum(token_id == tokenizer.unk_id for token_id in instruction_ids)
+    if unknown_instruction_tokens:
+        raise ValueError(
+            f"SFT training text contains {unknown_instruction_tokens:,} unknown tokens; "
+            "rebuild the V2.1 tokenizer with --force before training."
+        )
+    print(
+        f"SFT tokenizer coverage: {len(instruction_ids):,} tokens, "
+        f"{unknown_instruction_tokens:,} unknown"
     )
     train_ids = _load_token_ids(TRAIN_PATH, tokenizer, "train")
     validation_ids = _load_token_ids(VALIDATION_PATH, tokenizer, "validation")
