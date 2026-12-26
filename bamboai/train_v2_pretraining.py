@@ -255,6 +255,7 @@ def _save_checkpoint(
     train_sha256: str,
     validation_sha256: str,
     test_sha256: str,
+    epoch_finalized: bool,
     batch_generator: torch.Generator,
     base_learning_rate: float,
     warmup_steps: int,
@@ -282,6 +283,7 @@ def _save_checkpoint(
         "train_sha256": train_sha256,
         "validation_sha256": validation_sha256,
         "test_sha256": test_sha256,
+        "epoch_finalized": epoch_finalized,
         "batch_generator_state": batch_generator.get_state(),
         "torch_rng_state": torch.get_rng_state(),
         "base_learning_rate": base_learning_rate,
@@ -357,6 +359,7 @@ def _restore_checkpoint(
         "warmup_steps": int(checkpoint["warmup_steps"]),
         "schedule_total_steps": int(checkpoint["schedule_total_steps"]),
         "steps_per_epoch": int(checkpoint["steps_per_epoch"]),
+        "epoch_finalized": bool(checkpoint.get("epoch_finalized", False)),
     }
 
 
@@ -493,7 +496,7 @@ def main(argv: list[str] | None = None) -> None:
             epoch_loss_sum = restored["epoch_loss_sum"]
             epoch_loss_steps = restored["epoch_loss_steps"]
             best_validation_loss = restored["best_validation_loss"]
-            if restored["step_in_epoch"] >= args.steps_per_epoch:
+            if restored["epoch_finalized"]:
                 first_epoch = restored["epoch"] + 1
                 start_step = 1
                 epoch_loss_sum = 0.0
@@ -578,7 +581,8 @@ def main(argv: list[str] | None = None) -> None:
                     validation_loss=None, best_validation_loss=best_validation_loss,
                     parameter_count=parameter_count, tokenizer_sha256=tokenizer_sha,
                     train_sha256=train_sha, validation_sha256=validation_sha,
-                    test_sha256=test_sha, batch_generator=batch_generator, base_learning_rate=base_lr,
+                    test_sha256=test_sha, epoch_finalized=False,
+                    batch_generator=batch_generator, base_learning_rate=base_lr,
                     warmup_steps=warmup_steps, schedule_total_steps=schedule_total_steps,
                     steps_per_epoch=args.steps_per_epoch,
                 )
@@ -614,7 +618,8 @@ def main(argv: list[str] | None = None) -> None:
             validation_loss=validation_loss, best_validation_loss=best_validation_loss,
             parameter_count=parameter_count, tokenizer_sha256=tokenizer_sha,
             train_sha256=train_sha, validation_sha256=validation_sha,
-            test_sha256=test_sha, batch_generator=batch_generator, base_learning_rate=base_lr,
+            test_sha256=test_sha, epoch_finalized=True,
+            batch_generator=batch_generator, base_learning_rate=base_lr,
             warmup_steps=warmup_steps, schedule_total_steps=schedule_total_steps,
             steps_per_epoch=args.steps_per_epoch,
         )
@@ -627,6 +632,7 @@ def main(argv: list[str] | None = None) -> None:
                 validation_loss=validation_loss, best_validation_loss=best_validation_loss,
                 parameter_count=parameter_count, tokenizer_sha256=tokenizer_sha,
                 train_sha256=train_sha, validation_sha256=validation_sha,
+                test_sha256=test_sha, epoch_finalized=True,
                 batch_generator=batch_generator, base_learning_rate=base_lr,
                 warmup_steps=warmup_steps, schedule_total_steps=schedule_total_steps,
                 steps_per_epoch=args.steps_per_epoch,
