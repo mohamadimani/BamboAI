@@ -13,6 +13,7 @@ from pathlib import Path
 from typing import Any
 
 from .download_v2_instructions import validate_messages
+from .dataset import normalize_persian
 
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -20,7 +21,7 @@ RAW_PATH = (
     ROOT / "datasets" / "raw_v2" / "fa" / "instructions"
     / "persian_gk_cleaned.jsonl"
 )
-OUTPUT_DIR = ROOT / "datasets" / "processed_v2" / "fa" / "instructions"
+OUTPUT_DIR = ROOT / "datasets" / "processed_v2_1" / "fa" / "instructions"
 TRAIN_PATH = OUTPUT_DIR / "train.jsonl"
 VALIDATION_PATH = OUTPUT_DIR / "validation.jsonl"
 QUARANTINE_PATH = OUTPUT_DIR / "quarantine.jsonl"
@@ -92,40 +93,72 @@ def _fingerprint(messages: list[dict[str, str]]) -> str:
     return hashlib.sha256(payload.encode("utf-8")).hexdigest()
 
 
+def _conversation_group_key(record: dict[str, Any]) -> str:
+    """Group records by their first user prompt to prevent prompt leakage."""
+    first_user = next(
+        (
+            message["content"]
+            for message in record["messages"]
+            if message["role"] == "user"
+        ),
+        "",
+    )
+    normalized = " ".join(normalize_persian(first_user).casefold().split())
+    if not normalized:
+        normalized = _fingerprint(record["messages"])
+    return hashlib.sha256(normalized.encode("utf-8")).hexdigest()
+
+
 def _split_by_conversation(
     records: list[dict[str, Any]],
     validation_ratio: float,
     seed: int,
-) -> tuple[list[dict[str, Any]], list[dict[str, Any]]]:
-    """Make deterministic length-stratified splits without conversation leakage."""
+    test_ratio: float = 0.1,
+) -> tuple[list[dict[str, Any]], list[dict[str, Any]], list[dict[str, Any]]]:
+    """Split by first-user-prompt groups, keeping repeated prompts in one split."""
     if not 0.05 <= validation_ratio <= 0.3:
         raise ValueError("validation_ratio must be between 0.05 and 0.3.")
+    if not 0.05 <= test_ratio <= 0.3 or validation_ratio + test_ratio >= 0.5:
+        raise ValueError("test_ratio must be 0.05..0.3 and combined holdout below 0.5.")
 
-    buckets: dict[int, list[dict[str, Any]]] = {}
+    grouped: dict[str, list[dict[str, Any]]] = {}
     for record in records:
-        count = len(record["messages"])
-        buckets.setdefault(count, []).append(record)
+        grouped.setdefault(_conversation_group_key(record), []).append(record)
 
     rng = random.Random(seed)
+    groups = list(grouped.values())
+    rng.shuffle(groups)
+    total_records = len(records)
+    desired_validation = max(1, round(total_records * validation_ratio)) if len(groups) >= 3 else 0
+    desired_test = max(1, round(total_records * test_ratio)) if len(groups) >= 3 else 0
+
     train: list[dict[str, Any]] = []
     validation: list[dict[str, Any]] = []
+    test: list[dict[str, Any]] = []
 
-    for message_count in sorted(buckets):
-        group = list(buckets[message_count])
-        rng.shuffle(group)
-        if len(group) < 2:
-            validation_count = 0
+    for index, group in enumerate(groups):
+        remaining_groups = len(groups) - index - 1
+        if (
+            len(test) < desired_test
+            and remaining_groups >= 1
+            and (len(validation) >= desired_validation or len(test) <= len(validation))
+        ):
+            test.extend(group)
+        elif len(validation) < desired_validation and remaining_groups >= 0:
+            validation.extend(group)
         else:
-            validation_count = max(1, round(len(group) * validation_ratio))
-            validation_count = min(validation_count, len(group) - 1)
-        validation.extend(group[:validation_count])
-        train.extend(group[validation_count:])
+            train.extend(group)
 
+    if not train and validation:
+        train.extend(validation.pop())
+    if not train and test:
+        train.extend(test.pop())
     rng.shuffle(train)
     rng.shuffle(validation)
+    rng.shuffle(test)
     if not train:
         raise ValueError("No training conversations remain after filtering.")
-    return train, validation
+    return train, validation, test
 
 
 def _write_jsonl(path: Path, records: list[dict[str, Any]]) -> None:
@@ -154,6 +187,7 @@ def prepare_sft_dataset(
     output_paths = [
         destination / "train.jsonl",
         destination / "validation.jsonl",
+        destination / "test.jsonl",
         destination / "quarantine.jsonl",
         destination / "quality_report.json",
     ]
@@ -223,13 +257,14 @@ def prepare_sft_dataset(
                 if review_flags:
                     accepted_review_flagged += 1
 
-    train, validation = _split_by_conversation(
+    train, validation, test = _split_by_conversation(
         accepted, validation_ratio, seed
     )
 
     destination.mkdir(parents=True, exist_ok=True)
     _write_jsonl(destination / "train.jsonl", train)
     _write_jsonl(destination / "validation.jsonl", validation)
+    _write_jsonl(destination / "test.jsonl", test)
     _write_jsonl(destination / "quarantine.jsonl", quarantined)
 
     train_chars = sum(
@@ -239,6 +274,10 @@ def prepare_sft_dataset(
     validation_chars = sum(
         len(message["content"])
         for record in validation for message in record["messages"]
+    )
+    test_chars = sum(
+        len(message["content"])
+        for record in test for message in record["messages"]
     )
     report: dict[str, Any] = {
         "created_at_utc": datetime.now(timezone.utc).isoformat(),
@@ -272,8 +311,10 @@ def prepare_sft_dataset(
         "review_flag_counts": dict(review_reason_counts),
         "train_records": len(train),
         "validation_records": len(validation),
+        "test_records": len(test),
         "train_message_characters": train_chars,
         "validation_message_characters": validation_chars,
+        "test_message_characters": test_chars,
         "accepted_message_count_distribution": {
             str(key): value for key, value in sorted(accepted_message_counts.items())
         },
@@ -281,11 +322,13 @@ def prepare_sft_dataset(
         "validation_ratio_target": validation_ratio,
         "train_sha256": sha256_file(destination / "train.jsonl"),
         "validation_sha256": sha256_file(destination / "validation.jsonl"),
+        "test_sha256": sha256_file(destination / "test.jsonl"),
         "quarantine_sha256": sha256_file(destination / "quarantine.jsonl"),
     }
     report["outputs"] = {
         "train": "train.jsonl",
         "validation": "validation.jsonl",
+        "test": "test.jsonl",
         "quarantine": "quarantine.jsonl",
         "report": "quality_report.json",
     }
@@ -322,12 +365,13 @@ def main(argv: list[str] | None = None) -> None:
     except (OSError, ValueError, json.JSONDecodeError) as exc:
         parser.error(str(exc))
 
-    print("BamboAI V2 | آماده‌سازی آزمایشی داده مکالمه")
+    print("BamboAI V2.1 | آماده‌سازی آزمایشی داده مکالمه")
     print(f"رکوردهای ورودی: {report['input_records']:,}")
     print(f"مناسب آموزش آزمایشی: {report['accepted_records']:,}")
     print(f"قرنطینه‌شده: {report['quarantined_records']:,}")
     print(f"آموزش: {report['train_records']:,}")
     print(f"اعتبارسنجی: {report['validation_records']:,}")
+    print(f"آزمون مستقل: {report['test_records']:,}")
     print(f"نیازمند بازبینی زمانی (اما نگه‌داشته‌شده): {report['accepted_records_with_review_flags']:,}")
     print(f"فایل گزارش: {args.output_dir / 'quality_report.json'}")
     print("فایل خام تغییری نکرده و این مجموعه هنوز آموزش داده نشده است.")
