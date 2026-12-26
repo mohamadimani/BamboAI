@@ -5,7 +5,7 @@ import tempfile
 import unittest
 from pathlib import Path
 
-from bamboai.bpe_tokenizer import BPETokenizer, _merge_pair, _normalize, _pretokenize
+from bamboai.bpe_tokenizer import BPETokenizer, MAX_BPE_MERGES, SPECIAL_TOKENS, _merge_pair, _normalize, _pretokenize
 
 
 class BPETokenizerTests(unittest.TestCase):
@@ -104,9 +104,23 @@ class BPETokenizerTests(unittest.TestCase):
             self.assertEqual(loaded.vocabulary, self.tokenizer.vocabulary)
             self.assertEqual(loaded.merges, self.tokenizer.merges)
 
-    def test_rejects_bad_merge_count(self) -> None:
+    def test_reserved_chat_markers_are_atomic_tokens(self) -> None:
+        text = "پرسش: <user>سلام<end><assistant>درود<end><eos>"
+        tokenizer = BPETokenizer.train(text, num_merges=0)
+        encoded = tokenizer.encode(text)
+        self.assertIn(tokenizer.token_to_id["<user>"], encoded)
+        self.assertIn(tokenizer.token_to_id["<assistant>"], encoded)
+        self.assertIn(tokenizer.token_to_id["<end>"], encoded)
+        self.assertIn(tokenizer.token_to_id["<eos>"], encoded)
+        self.assertEqual(tokenizer.decode(encoded), "پرسش: سلامدرود")
+
+    def test_new_tokenizer_keeps_required_reserved_token_prefix(self) -> None:
+        tokenizer = BPETokenizer.train("سلام <user>درود", num_merges=0)
+        self.assertEqual(tuple(tokenizer.vocabulary[:len(SPECIAL_TOKENS)]), SPECIAL_TOKENS)
+
+    def test_rejects_merge_count_above_supported_limit(self) -> None:
         with self.assertRaises(ValueError):
-            BPETokenizer.train("سلام", num_merges=5000)
+            BPETokenizer.train("سلام", num_merges=MAX_BPE_MERGES + 1)
 
 
 if __name__ == "__main__":
