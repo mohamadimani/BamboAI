@@ -122,9 +122,9 @@ def clean_wikipedia_text(text: str) -> str:
 def clean_flattened_wikipedia_article(text: str) -> str:
     """Remove flattened Wikipedia footer metadata from an existing article record.
 
-    The downloader flattened section boundaries, so this uses high-confidence
-    navigation/reference markers while preserving ordinary prose such as
-    "منابع غذایی" and scientific terms such as "سرده:".
+    The downloader flattened section boundaries. Recognized navigation labels
+    are removed even on short stubs, while ordinary prose such as "منابع غذایی"
+    and scientific terms such as "سرده:" are preserved.
     """
     text = normalize_persian(text).replace("\n\n", " ").strip()
     if not text:
@@ -152,27 +152,30 @@ def clean_flattened_wikipedia_article(text: str) -> str:
             candidate = max(0, candidate - 40) + previous_label.start()
         cut_at = min(cut_at, candidate)
 
-    # These are navigation/gallery/reference section labels in flattened
-    # Wikipedia records. They are only treated as footer markers when late
-    # enough in the article to avoid removing ordinary explanatory prose.
+    # These phrases are section labels, not ordinary running prose. The
+    # lower bound merely avoids matching a rare mention in the opening words.
     navigation_pattern = re.compile(
         r"(?<!\w)(?:جستارهای وابسته|منابع و مآخذ|پانویس|نگارخانه|"
         r"پیوندهای بیرونی|مطالعه بیشتر|کتاب‌شناسی)(?!\w)"
     )
-    minimum_navigation_start = int(len(text) * 0.30)
+    minimum_navigation_start = min(35, max(0, int(len(text) * 0.08)))
     for match in navigation_pattern.finditer(text, 0, cut_at):
         if match.start() >= minimum_navigation_start:
             cut_at = match.start()
             break
 
-    # "منابع" on its own is common Persian prose. Only trim it when it
-    # introduces a recognizable citation list near the end of the record.
-    reference_pattern = re.compile(
-        r"(?<!\w)منابع\s+(?=(?:[A-Z][A-Za-z]+[,.:]|https?://|"
-        r"Wikipedia contributors\b))"
+    # "منابع" is ambiguous in Persian. Trim it only when it is a late,
+    # standalone heading followed by citations or when it ends the record.
+    reference_pattern = re.compile(r"(?<!\w)منابع(?!\w)")
+    citation_start = re.compile(
+        r"(?i)^(?:https?://|www\.|Wikipedia\b|Wikipedia contributors\b|"
+        r"ویکی[‌ ]?پدیای\b|وبگاه\b|[A-Z][A-Za-z]+[,.:])"
     )
     for match in reference_pattern.finditer(text, 0, cut_at):
-        if match.start() >= int(len(text) * 0.45):
+        if match.start() < max(45, int(len(text) * 0.15)):
+            continue
+        tail = text[match.end():cut_at].strip(" \t:؛،.-")
+        if not tail or citation_start.search(tail):
             cut_at = match.start()
             break
 
