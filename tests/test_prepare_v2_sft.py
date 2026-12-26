@@ -84,12 +84,15 @@ class PrepareV2SFTTests(unittest.TestCase):
             {"messages": conversation(f"پرسش {i}", f"پاسخ {i}", turns=4)}
             for i in range(20)
         ]
-        train_a, validation_a = _split_by_conversation(records, 0.1, 42)
-        train_b, validation_b = _split_by_conversation(records, 0.1, 42)
+        train_a, validation_a, test_a = _split_by_conversation(records, 0.1, 42)
+        train_b, validation_b, test_b = _split_by_conversation(records, 0.1, 42)
         self.assertEqual(train_a, train_b)
         self.assertEqual(validation_a, validation_b)
-        self.assertEqual(len(train_a) + len(validation_a), len(records))
+        self.assertEqual(test_a, test_b)
+        self.assertEqual(len(train_a) + len(validation_a) + len(test_a), len(records))
         self.assertFalse(set(map(id, train_a)) & set(map(id, validation_a)))
+        self.assertFalse(set(map(id, train_a)) & set(map(id, test_a)))
+        self.assertFalse(set(map(id, validation_a)) & set(map(id, test_a)))
 
     def test_prepare_keeps_raw_and_writes_train_validation_quarantine(self):
         with tempfile.TemporaryDirectory() as temp_dir:
@@ -112,9 +115,13 @@ class PrepareV2SFTTests(unittest.TestCase):
             self.assertEqual(report["input_records"], 3)
             self.assertEqual(report["accepted_records"], 2)
             self.assertEqual(report["quarantined_records"], 1)
-            self.assertEqual(report["train_records"] + report["validation_records"], 2)
+            self.assertEqual(
+                report["train_records"] + report["validation_records"]
+                + report["test_records"], 2
+            )
             self.assertTrue((out / "train.jsonl").is_file())
             self.assertTrue((out / "validation.jsonl").is_file())
+            self.assertTrue((out / "test.jsonl").is_file())
             self.assertTrue((out / "quarantine.jsonl").is_file())
             self.assertTrue((out / "quality_report.json").is_file())
 
