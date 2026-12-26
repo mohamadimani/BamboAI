@@ -335,8 +335,11 @@ class BPETokenizer:
         """Save tokenizer vocabulary and merge rules as UTF-8 JSON."""
         destination = Path(path)
         destination.parent.mkdir(parents=True, exist_ok=True)
+        has_chat_markers = tuple(
+            self.vocabulary[: len(SPECIAL_TOKENS)]
+        ) == SPECIAL_TOKENS
         payload = {
-            "version": TOKENIZER_VERSION,
+            "version": TOKENIZER_VERSION if has_chat_markers else 1,
             "type": "bpe",
             "vocabulary": self.vocabulary,
             "merges": [list(pair) for pair in self.merges],
