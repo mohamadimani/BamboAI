@@ -10,13 +10,14 @@ from pathlib import Path
 from bamboai.prepare_v2_pretraining import (
     clean_article_text,
     prepare_pretraining_corpus,
+    _remove_near_duplicates,
 )
 
 
 def _article(index: int, *, topic: str = "فناوری", text: str | None = None):
     body = text or (
         f"این مقاله شماره {index} درباره فناوری است.\n\n"
-        + ("متن آموزشی مفید درباره رایانه و نرم‌افزار. " * 12)
+        + (f"متن آموزشی ویژه مقاله {index} درباره رایانه و نرم‌افزار. " * 12)
     )
     return {
         "title": f"عنوان مقاله {index}",
@@ -84,6 +85,21 @@ class PrepareV2PretrainingTests(unittest.TestCase):
             )
             with self.assertRaises(ValueError):
                 prepare_pretraining_corpus(raw, root / "out")
+
+
+    def test_near_duplicate_filter_removes_a_rewritten_copy(self):
+        base = " ".join(
+            f"واژه تخصصی شماره {index} برای بررسی فناوری و رایانه"
+            for index in range(120)
+        )
+        rewritten = base.replace("بررسی فناوری", "مطالعه فناوری", 2)
+        records = [
+            {"title": "اصل", "text": base, "topic": "فناوری", "article_url": "a"},
+            {"title": "بازنویسی", "text": rewritten, "topic": "فناوری", "article_url": "b"},
+        ]
+        kept, removed = _remove_near_duplicates(records)
+        self.assertEqual(len(kept), 1)
+        self.assertEqual(removed, 1)
 
     def test_short_articles_are_skipped(self):
         with tempfile.TemporaryDirectory() as temp_dir:
