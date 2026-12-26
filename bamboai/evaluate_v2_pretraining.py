@@ -1,4 +1,4 @@
-"""Deterministic evaluation for the independent BamboAI V2 pretraining checkpoint."""
+"""Deterministic validation/test evaluation for BamboAI V2 and V2.1."""
 
 from __future__ import annotations
 
@@ -6,7 +6,6 @@ import argparse
 import hashlib
 import json
 import math
-import time
 from pathlib import Path
 from typing import Any
 
@@ -14,17 +13,17 @@ import torch
 from torch.nn import functional as F
 
 from .bpe_tokenizer import BPETokenizer
+from .dataset import normalize_persian
 from .model_config_v2 import ModelConfigV2
 from .token_cache import load_or_encode_token_ids
 from .transformer_v2 import TransformerV2
 
 
 ROOT = Path(__file__).resolve().parent.parent
-MODEL_DIR = ROOT / "models" / "fa_transformer_v2"
-DATA_DIR = ROOT / "datasets" / "processed_v2" / "fa" / "pretraining"
-CHECKPOINT_PATH = MODEL_DIR / "model.pt"
+MODEL_DIR = ROOT / "models" / "fa_transformer_v2_1"
+DATA_DIR = ROOT / "datasets" / "processed_v2_1" / "fa" / "pretraining"
+CHECKPOINT_PATH = MODEL_DIR / "best.pt"
 TOKENIZER_PATH = MODEL_DIR / "tokenizer.json"
-VALIDATION_PATH = DATA_DIR / "validation.txt"
 CACHE_DIR = MODEL_DIR / "token_cache"
 DEFAULT_MAX_TOKENS = 100_000
 DEFAULT_BATCH_SIZE = 4
@@ -43,11 +42,7 @@ def _make_windows(
     block_size: int,
     max_tokens: int,
 ) -> list[tuple[int, int]]:
-    """Return deterministic, non-overlapping-in-practice evaluation windows.
-
-    max_tokens=0 evaluates the complete split. Otherwise, windows are spread
-    evenly over the complete validation stream for a representative fixed sample.
-    """
+    """Return fixed evenly spaced windows, or every target for max_tokens=0."""
     if token_count < 2:
         raise ValueError("At least two validation tokens are required.")
     if max_tokens < 0:
@@ -82,23 +77,20 @@ def evaluate_ids(
     *,
     max_tokens: int = DEFAULT_MAX_TOKENS,
     batch_size: int = DEFAULT_BATCH_SIZE,
+    source_character_count: int | None = None,
+    progress: bool = True,
 ) -> dict[str, float | int | str]:
-    """Compute token-weighted loss, perplexity and next-token top-1 accuracy."""
+    """Compute token-weighted NLL, perplexity, top-1 accuracy and BPC."""
     if token_ids.ndim != 1:
         raise ValueError("token_ids must be a one-dimensional tensor.")
     if batch_size < 1:
         raise ValueError("batch_size must be positive.")
 
-    windows = _make_windows(
-        token_ids.numel(), model.block_size, max_tokens
-    )
+    windows = _make_windows(token_ids.numel(), model.block_size, max_tokens)
     model.eval()
     total_loss = 0.0
     total_correct = 0
     total_tokens = 0
-
-    # Group windows by length so the final partial full-split window can be
-    # batched separately without padding or changing the evaluation targets.
     lengths = sorted({length for _, length in windows})
     grouped_starts = {
         length: [start for start, size in windows if size == length]
@@ -109,22 +101,15 @@ def evaluate_ids(
         for starts in grouped_starts.values()
     )
     completed_batches = 0
-    started_at = time.perf_counter()
-
-    print(
-        f"شروع ارزیابی: {len(windows):,} پنجره در "
-        f"{total_batches:,} batch | batch size={batch_size}",
-        flush=True,
-    )
     for length in lengths:
         starts = grouped_starts[length]
         for offset in range(0, len(starts), batch_size):
-            batch_starts = starts[offset : offset + batch_size]
+            batch_starts = starts[offset:offset + batch_size]
             inputs = torch.stack(
-                [token_ids[start : start + length] for start in batch_starts]
+                [token_ids[start:start + length] for start in batch_starts]
             )
             targets = torch.stack(
-                [token_ids[start + 1 : start + length + 1] for start in batch_starts]
+                [token_ids[start + 1:start + length + 1] for start in batch_starts]
             )
             logits = model(inputs)
             flat_logits = logits.reshape(-1, model.vocab_size)
@@ -137,56 +122,75 @@ def evaluate_ids(
             )
             total_tokens += flat_targets.numel()
             completed_batches += 1
-
-            progress_interval = max(1, total_batches // 50)
-            if (
-                completed_batches == 1
-                or completed_batches % progress_interval == 0
-                or completed_batches == total_batches
-            ):
-                elapsed = max(time.perf_counter() - started_at, 1e-9)
-                speed = total_tokens / elapsed
-                remaining_batches = total_batches - completed_batches
-                eta_seconds = (
-                    remaining_batches * (elapsed / completed_batches)
-                )
-                percent = completed_batches * 100 / total_batches
-                print(
-                    f"ارزیابی V2: {percent:5.1f}% "
-                    f"({completed_batches:,}/{total_batches:,} batch) | "
-                    f"{total_tokens:,} توکن | "
-                    f"{speed:,.0f} توکن/ثانیه | "
-                    f"زمان باقی‌مانده تقریبی: {eta_seconds / 60:.1f} دقیقه",
-                    flush=True,
-                )
+            if progress:
+                interval = max(1, total_batches // 50)
+                if (
+                    completed_batches == 1
+                    or completed_batches % interval == 0
+                    or completed_batches == total_batches
+                ):
+                    print(
+                        f"ارزیابی: {completed_batches * 100 / total_batches:5.1f}% "
+                        f"({completed_batches:,}/{total_batches:,} batch) | "
+                        f"{total_tokens:,} توکن",
+                        flush=True,
+                    )
 
     if total_tokens == 0:
         raise ValueError("No validation targets were evaluated.")
 
     average_loss = total_loss / total_tokens
-    return {
+    result: dict[str, float | int | str] = {
         "tokens_evaluated": total_tokens,
         "loss": average_loss,
         "perplexity": math.exp(min(average_loss, 80.0)),
         "top1_accuracy": total_correct / total_tokens,
-        "evaluation_scope": "full_validation" if max_tokens == 0 else "evenly_spaced_validation_sample",
+        "evaluation_scope": (
+            "full_validation_or_test"
+            if max_tokens == 0 or max_tokens >= token_ids.numel() - 1
+            else "evenly_spaced_validation_or_test_sample"
+        ),
     }
+    if source_character_count is not None and source_character_count > 0:
+        # Sampled windows are spread over the full split, so this is a corpus-
+        # ratio estimate unless every next-token target was evaluated.
+        result["bits_per_character"] = (
+            average_loss * (token_ids.numel() - 1)
+            / source_character_count / math.log(2.0)
+        )
+        result["bpc_is_estimated"] = total_tokens < token_ids.numel() - 1
+    return result
+
+
+def _source_character_count(path: Path) -> int:
+    """Count normalized source characters from article JSONL, excluding EOS markers."""
+    total = 0
+    with path.open("r", encoding="utf-8") as stream:
+        for line in stream:
+            if not line.strip():
+                continue
+            record = json.loads(line)
+            title = str(record.get("title", "")).strip()
+            body = str(record.get("text", "")).strip()
+            rendered = f"{title}\n\n{body}" if title and not body.startswith(title) else body
+            total += len(normalize_persian(rendered))
+    return total
 
 
 def main(argv: list[str] | None = None) -> None:
     parser = argparse.ArgumentParser(
-        description="Evaluate the independent BamboAI V2 checkpoint."
+        description="Evaluate a BamboAI V2/V2.1 checkpoint on held-out Persian text."
     )
     parser.add_argument("--checkpoint", type=Path, default=CHECKPOINT_PATH)
     parser.add_argument("--tokenizer", type=Path, default=TOKENIZER_PATH)
-    parser.add_argument("--validation", type=Path, default=VALIDATION_PATH)
+    parser.add_argument("--split", choices=("validation", "test"), default="validation")
+    parser.add_argument("--validation", type=Path, default=None,
+                        help="Optional text split path; overrides the default split file.")
+    parser.add_argument("--metadata-jsonl", type=Path, default=None,
+                        help="Article JSONL used to count source characters for BPC.")
     parser.add_argument("--output", type=Path, default=None)
-    parser.add_argument(
-        "--max-tokens",
-        type=int,
-        default=DEFAULT_MAX_TOKENS,
-        help="Number of validation targets to sample; use 0 for the complete split.",
-    )
+    parser.add_argument("--max-tokens", type=int, default=DEFAULT_MAX_TOKENS,
+                        help="Validation targets to sample; use 0 for the complete split.")
     parser.add_argument("--batch-size", type=int, default=DEFAULT_BATCH_SIZE)
     parser.add_argument("--threads", type=int, default=4)
     args = parser.parse_args(argv)
@@ -195,7 +199,11 @@ def main(argv: list[str] | None = None) -> None:
         parser.error("--batch-size and --threads must be positive.")
     if args.max_tokens < 0:
         parser.error("--max-tokens cannot be negative.")
-    for path in (args.checkpoint, args.tokenizer, args.validation):
+
+    text_path = args.validation or (DATA_DIR / f"{args.split}.txt")
+    metadata_path = args.metadata_jsonl or (DATA_DIR / f"{args.split}.jsonl")
+    tokenizer_path = args.tokenizer
+    for path in (args.checkpoint, tokenizer_path, text_path):
         if not path.is_file():
             parser.error(f"Required file not found: {path}")
 
@@ -204,22 +212,22 @@ def main(argv: list[str] | None = None) -> None:
         checkpoint: dict[str, Any] = torch.load(
             args.checkpoint, map_location="cpu", weights_only=True
         )
-        if (
-            checkpoint.get("version") != 2
-            or checkpoint.get("model_type") != "BamboAI-TransformerV2"
-        ):
-            raise ValueError("The checkpoint is not a supported BamboAI V2 checkpoint.")
+        allowed = (
+            (checkpoint.get("version") == 2 and checkpoint.get("model_type") == "BamboAI-TransformerV2")
+            or
+            (checkpoint.get("version") == 3 and checkpoint.get("model_type") == "BamboAI-TransformerV2.1")
+        )
+        if not allowed:
+            raise ValueError("Unsupported BamboAI V2 checkpoint version or model type.")
 
         config_data = checkpoint.get("model_config")
         if not isinstance(config_data, dict):
             raise ValueError("Checkpoint is missing its V2 model configuration.")
         config = ModelConfigV2(**config_data)
-
-        tokenizer_sha = _sha256(args.tokenizer)
-        if checkpoint.get("tokenizer_sha256") != tokenizer_sha:
+        if checkpoint.get("tokenizer_sha256") != _sha256(tokenizer_path):
             raise ValueError("Checkpoint and tokenizer SHA-256 do not match.")
 
-        tokenizer = BPETokenizer.load(args.tokenizer)
+        tokenizer = BPETokenizer.load(tokenizer_path)
         if tokenizer.vocab_size != config.vocab_size:
             raise ValueError("Tokenizer vocabulary size does not match the checkpoint.")
 
@@ -235,43 +243,43 @@ def main(argv: list[str] | None = None) -> None:
             raise ValueError("Checkpoint parameter count does not match the model.")
         model.eval()
 
-        print("در حال آماده‌سازی توکن‌های اعتبارسنجی V2...")
+        print(f"در حال آماده‌سازی توکن‌های {args.split} V2...")
         token_ids, cache_hit = load_or_encode_token_ids(
-            args.validation,
-            tokenizer,
-            "validation",
-            cache_dir=CACHE_DIR,
+            text_path, tokenizer, args.split, cache_dir=CACHE_DIR,
             progress_callback=lambda current, total: print(
-                f"توکن‌سازی اعتبارسنجی V2: {current * 100 // max(total, 1)}% "
-                f"({current:,}/{total:,})",
+                f"توکن‌سازی: {current * 100 // max(total, 1)}% "
+                f"({current:,}/{total:,} کاراکتر)",
                 flush=True,
             ) if total and (current == total or current % 500_000 < 50_000) else None,
         )
-        print(
-            "کش توکن‌ها بارگذاری شد."
-            if cache_hit
-            else "توکن‌های اعتبارسنجی ساخته و ذخیره شدند."
+        print("کش توکن‌ها بارگذاری شد." if cache_hit else "توکن‌ها ساخته و ذخیره شدند.")
+        char_count = (
+            _source_character_count(metadata_path)
+            if metadata_path.is_file() else None
         )
+        if char_count is None:
+            print("هشدار: فایل JSONL برای محاسبه BPC پیدا نشد.")
         metrics = evaluate_ids(
-            model,
-            token_ids,
-            max_tokens=args.max_tokens,
-            batch_size=args.batch_size,
+            model, token_ids, max_tokens=args.max_tokens,
+            batch_size=args.batch_size, source_character_count=char_count,
         )
-    except (OSError, ValueError, KeyError, RuntimeError, TypeError) as exc:
+    except (OSError, ValueError, KeyError, RuntimeError, TypeError, json.JSONDecodeError) as exc:
         parser.error(str(exc))
 
     epoch = checkpoint.get("epoch", "unknown")
     report = {
         "model_type": checkpoint["model_type"],
         "checkpoint_epoch": epoch,
+        "checkpoint_global_step": checkpoint.get("global_step"),
         "parameter_count": model.parameter_count(),
         "vocab_size": tokenizer.vocab_size,
-        "validation_token_count": token_ids.numel(),
+        "split": args.split,
+        "split_token_count": token_ids.numel(),
+        "source_character_count": char_count,
         **metrics,
     }
     output_path = args.output or (
-        MODEL_DIR / f"evaluation_epoch_{epoch}.json"
+        MODEL_DIR / f"evaluation_{args.split}_epoch_{epoch}.json"
     )
     output_path.parent.mkdir(parents=True, exist_ok=True)
     output_path.write_text(
@@ -279,14 +287,18 @@ def main(argv: list[str] | None = None) -> None:
         encoding="utf-8",
     )
 
-    print("BamboAI V2 | گزارش ارزیابی")
-    print(f"Epoch checkpoint: {epoch}")
+    print("BamboAI | گزارش ارزیابی V2")
+    print(f"Checkpoint epoch: {epoch}")
+    print(f"Split: {args.split}")
     print(f"پارامترها: {report['parameter_count']:,}")
+    print(f"واژگان: {tokenizer.vocab_size:,}")
     print(f"توکن‌های ارزیابی‌شده: {metrics['tokens_evaluated']:,}")
     print(f"Loss: {metrics['loss']:.4f}")
     print(f"Perplexity: {metrics['perplexity']:.2f}")
     print(f"Top-1 Accuracy: {metrics['top1_accuracy'] * 100:.2f}%")
-    print(f"دامنه ارزیابی: {metrics['evaluation_scope']}")
+    if "bits_per_character" in metrics:
+        suffix = " (estimated)" if metrics["bpc_is_estimated"] else ""
+        print(f"Bits per character: {metrics['bits_per_character']:.4f}{suffix}")
     print(f"گزارش ذخیره شد: {output_path}")
 
 
