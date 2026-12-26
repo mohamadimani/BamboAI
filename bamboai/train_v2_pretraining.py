@@ -88,6 +88,7 @@ def _load_or_train_v2_tokenizer(
         validation_text=validation_text,
         num_merges=merges,
         max_train_chars=max_train_chars,
+        include_chat_tokens=True,
         progress_callback=lambda current, total, best: (
             print(
                 f"BPE {current}/{total} | فراوانی جفت برتر: {best:,}",
