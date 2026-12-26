@@ -1,8 +1,8 @@
-# Persian corpus sources and attribution
+# V1 legacy corpus source record
 
-## DiLLM.nano — wiki_general sample
+> **Status: retired for new training.** BamboAI V2 uses only non-Wikipedia sources listed in [DATA_PLAN_V2.md](DATA_PLAN_V2.md). This record is retained for reproducibility and attribution of V1 experiments only.
 
-BamboAI can optionally retrieve a small local sample from:
+## DiLLM.nano — legacy Wikipedia sample
 
 - Dataset: https://huggingface.co/datasets/DibaAi/DiLLM.nano
 - Configuration: `wiki_general`
@@ -11,8 +11,6 @@ BamboAI can optionally retrieve a small local sample from:
 - License stated by the dataset card: Creative Commons Attribution-ShareAlike 4.0 International (CC BY-SA 4.0)
 - Primary source stated by the card: Persian Wikipedia, 2025-07 dump
 
-The downloaded subset is a convenience sample for local experiments, not a complete or balanced language corpus. The dataset card notes that the corpus is Wikipedia-dominant and has coverage limitations.
+The V1 downloaded subset was used for initial experiments only. It is not representative of a balanced Persian language corpus and must not be added to V2 training.
 
-When redistributing derived text, follow the CC BY-SA 4.0 terms and provide appropriate attribution to Wikimedia contributors and the dataset publisher. Review the dataset card and license before any redistribution or commercial use.
-
-The BamboAI downloader retrieves only a small sample and stores the text locally. Training and inference are performed locally; the download step itself requires an internet connection.
+The V1 files and checkpoints are retained locally for reproducibility. Do not delete or overwrite them while preparing V2.
