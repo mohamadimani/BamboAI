@@ -24,6 +24,7 @@ class TrainV2SFTTests(unittest.TestCase):
         self.tokenizer = BPETokenizer.train(
             "سلام پاسخ پرسش دوم پاسخ دوم <user><assistant><end><eos>",
             num_merges=8,
+            include_chat_tokens=True,
         )
         self.config = ModelConfigV2(
             vocab_size=self.tokenizer.vocab_size,
