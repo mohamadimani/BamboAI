@@ -2,12 +2,16 @@
 
 from __future__ import annotations
 
+import json
+import tempfile
 import unittest
+from pathlib import Path
 
 import torch
 
 from bamboai.train_v2_pretraining import (
     _evaluate,
+    _read_sft_training_text,
     _restore_checkpoint,
     _sample_batch,
     _scheduled_learning_rate,
@@ -111,6 +115,21 @@ class TrainV2PretrainingTests(unittest.TestCase):
         actual = _sample_batch(ids, 2, 8, generator=resumed_generator)
         torch.testing.assert_close(actual[0], expected[0])
         torch.testing.assert_close(actual[1], expected[1])
+
+    def test_reads_only_message_content_from_sft_train_jsonl(self):
+        with tempfile.TemporaryDirectory() as temp_dir:
+            path = Path(temp_dir) / "train.jsonl"
+            path.write_text(
+                json.dumps(
+                    {"messages": [
+                        {"role": "user", "content": "پرسش ژ"},
+                        {"role": "assistant", "content": "پاسخ"},
+                    ], "metadata": {"source": "not tokenizer text"}},
+                    ensure_ascii=False,
+                ) + "\\n",
+                encoding="utf-8",
+            )
+            self.assertEqual(_read_sft_training_text(path), "پرسش ژ\\nپاسخ")
 
     def test_sample_batch_shapes_and_shift(self):
         inputs, targets = _sample_batch(
