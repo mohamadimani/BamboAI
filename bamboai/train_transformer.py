@@ -50,6 +50,44 @@ def _tokenization_progress(label: str):
     return report
 
 
+def _load_or_train_tokenizer(
+    train_text: str,
+    validation_text: str,
+    tokenizer_path: Path,
+    *,
+    resume: bool,
+) -> BPETokenizer:
+    """Load the checkpoint's exact tokenizer when resuming; otherwise train BPE."""
+    if resume:
+        if not tokenizer_path.is_file():
+            raise FileNotFoundError(
+                f"Saved tokenizer not found: {tokenizer_path}"
+            )
+        print("در حالت ادامه، توکن‌ساز دقیقاً از checkpoint قبلی بارگذاری می‌شود.")
+        return BPETokenizer.load(tokenizer_path)
+
+    bpe_sample_size = min(len(train_text), BPE_TRAIN_MAX_CHARS)
+    print(
+        f"در حال آموزش توکن‌ساز روی حداکثر {bpe_sample_size:,} "
+        f"کاراکتر از {len(train_text):,} کاراکتر متن آموزش..."
+    )
+    return BPETokenizer.train(
+        train_text,
+        validation_text=validation_text,
+        num_merges=BPE_MERGES,
+        max_train_chars=BPE_TRAIN_MAX_CHARS,
+        progress_callback=lambda current, total, best: (
+            print(
+                f"قواعد BPE: {current}/{total} | "
+                f"فراوانی جفت برتر: {best:,}",
+                flush=True,
+            )
+            if current == 1 or current % 16 == 0 or current == total
+            else None
+        ),
+    )
+
+
 def _load_ids(
     path: Path,
     tokenizer: BPETokenizer,
@@ -93,8 +131,7 @@ def _validate_resume_checkpoint(
         or tokenizer.merges != saved_tokenizer.merges
     ):
         raise ValueError(
-            "The newly generated BPE tokenizer differs from the saved model tokenizer. "
-            "Do not resume this checkpoint; use a fresh training run."
+            "The requested BPE tokenizer differs from the saved model tokenizer."
         )
 
     expected = _model_config(tokenizer.vocab_size)
@@ -147,7 +184,6 @@ def _evaluate(
         )
         total_loss += loss.item() * targets.numel()
         total_tokens += targets.numel()
-
     return total_loss / total_tokens
 
 
@@ -216,31 +252,28 @@ def main(argv: list[str] | None = None) -> None:
     torch.manual_seed(SEED)
     torch.set_num_threads(min(4, torch.get_num_threads()))
 
+    history_path = MODEL_DIR / "training_history.json"
+    checkpoint_path = MODEL_DIR / "model.pt"
+    tokenizer_path = MODEL_DIR / "tokenizer.json"
+
+    if args.resume and (
+        not checkpoint_path.is_file() or not tokenizer_path.is_file()
+    ):
+        parser.error("No saved checkpoint and tokenizer were found to resume.")
+
     train_text = train_path.read_text(encoding="utf-8")
     validation_text = validation_path.read_text(encoding="utf-8")
 
     print("BamboAI | آموزش Transformer با توکن‌ساز BPE فارسی")
-    bpe_sample_size = min(len(train_text), BPE_TRAIN_MAX_CHARS)
-    print(
-        f"در حال آموزش توکن‌ساز روی حداکثر {bpe_sample_size:,} "
-        f"کاراکتر از {len(train_text):,} کاراکتر متن آموزش..."
-    )
-    tokenizer = BPETokenizer.train(
-        train_text,
-        validation_text=validation_text,
-        num_merges=BPE_MERGES,
-        max_train_chars=BPE_TRAIN_MAX_CHARS,
-        progress_callback=lambda current, total, best: (
-            print(
-                f"قواعد BPE: {current}/{total} | "
-                f"فراوانی جفت برتر: {best:,}",
-                flush=True,
-            )
-            if current == 1 or current % 16 == 0 or current == total
-            else None
-        ),
-    )
-    print("ساخت توکن‌ساز تمام شد؛ متن کامل برای آموزش مدل رمزگذاری می‌شود.", flush=True)
+    try:
+        tokenizer = _load_or_train_tokenizer(
+            train_text,
+            validation_text,
+            tokenizer_path,
+            resume=args.resume,
+        )
+    except (OSError, ValueError, KeyError) as exc:
+        parser.error(f"Cannot load or train tokenizer: {exc}")
 
     train_ids = _load_ids(train_path, tokenizer, "train")
     validation_ids = _load_ids(validation_path, tokenizer, "validation")
@@ -254,23 +287,16 @@ def main(argv: list[str] | None = None) -> None:
         dropout=DROPOUT,
     )
 
-    history_path = MODEL_DIR / "training_history.json"
-    checkpoint_path = MODEL_DIR / "model.pt"
-    tokenizer_path = MODEL_DIR / "tokenizer.json"
     history = _load_history(history_path) if args.resume else []
     best_validation_loss = float("inf")
 
     if args.resume:
-        if not checkpoint_path.is_file() or not tokenizer_path.is_file():
-            parser.error("No saved checkpoint and tokenizer were found to resume.")
         try:
-            previous_tokenizer = BPETokenizer.load(tokenizer_path)
             checkpoint = torch.load(
                 checkpoint_path, map_location="cpu", weights_only=True
             )
-            _validate_resume_checkpoint(
-                checkpoint, tokenizer, previous_tokenizer
-            )
+            # The tokenizer was loaded from this exact saved tokenizer file above.
+            _validate_resume_checkpoint(checkpoint, tokenizer, tokenizer)
             model.load_state_dict(checkpoint["model_state_dict"])
             best_validation_loss = float(checkpoint["validation_loss"])
         except (OSError, ValueError, KeyError, RuntimeError) as exc:
@@ -279,12 +305,11 @@ def main(argv: list[str] | None = None) -> None:
             f"ادامه از مدل ذخیره‌شده؛ بهترین خطای قبلی: "
             f"{best_validation_loss:.4f}"
         )
-    else:
-        if checkpoint_path.is_file():
-            print(
-                "هشدار: اجرای بدون --resume از ابتدا شروع می‌شود و "
-                "ممکن است checkpoint قبلی را جایگزین کند."
-            )
+    elif checkpoint_path.is_file():
+        print(
+            "هشدار: اجرای بدون --resume از ابتدا شروع می‌شود و "
+            "ممکن است checkpoint قبلی را جایگزین کند."
+        )
 
     learning_rate = args.learning_rate
     if learning_rate is None:
