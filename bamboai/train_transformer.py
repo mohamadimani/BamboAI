@@ -188,6 +188,18 @@ def _evaluate(
     return total_loss / total_tokens
 
 
+def _resume_baseline(
+    history: list[dict[str, float | int]],
+    previous_best: float,
+    *,
+    reset: bool,
+) -> tuple[list[dict[str, float | int]], float]:
+    """Reset comparable metrics after a corpus refresh while retaining weights."""
+    if reset:
+        return [], float("inf")
+    return history, float(previous_best)
+
+
 def _load_history(history_path: Path) -> list[dict[str, float | int]]:
     if not history_path.is_file():
         return []
@@ -310,6 +322,11 @@ def main(argv: list[str] | None = None) -> None:
             _validate_resume_checkpoint(checkpoint, tokenizer, tokenizer)
             model.load_state_dict(checkpoint["model_state_dict"])
             best_validation_loss = float(checkpoint["validation_loss"])
+            history, best_validation_loss = _resume_baseline(
+                history,
+                best_validation_loss,
+                reset=args.reset_validation_baseline,
+            )
         except (OSError, ValueError, KeyError, RuntimeError) as exc:
             parser.error(f"Cannot safely resume checkpoint: {exc}")
 
@@ -322,8 +339,6 @@ def main(argv: list[str] | None = None) -> None:
             for source, backup in backup_paths:
                 if source.is_file() and not backup.exists():
                     shutil.copy2(source, backup)
-            history = []
-            best_validation_loss = float("inf")
             print(
                 "داده‌ها به‌روزرسانی شده‌اند؛ وزن‌های مدل حفظ می‌شوند، "
                 "اما تاریخچه و معیار اعتبارسنجی از نو آغاز می‌شوند."
