@@ -18,6 +18,7 @@ ROOT = Path(__file__).resolve().parent.parent
 V2_SFT_DIR = ROOT / "models" / "fa_transformer_v2_1_sft"
 V2_PRETRAIN_DIR = ROOT / "models" / "fa_transformer_v2_1"
 V2_SFT_CHECKPOINT = V2_SFT_DIR / "best_sft.pt"
+V2_PRETRAIN_CHECKPOINT = V2_PRETRAIN_DIR / "best.pt"
 V2_TOKENIZER = V2_PRETRAIN_DIR / "tokenizer.json"
 
 
@@ -62,6 +63,45 @@ def load_chat_backend() -> tuple[str, Any, BPETokenizer]:
 
     model, tokenizer = load_v1_model()
     return "v1_continuation", model, tokenizer
+
+
+
+def load_v2_pretraining_preview_backend() -> tuple[str, TransformerV2, BPETokenizer]:
+    """Load the raw V2.1 pretraining checkpoint for text-continuation experiments."""
+    if not V2_PRETRAIN_CHECKPOINT.is_file() or not V2_TOKENIZER.is_file():
+        raise FileNotFoundError(
+            "V2.1 pretraining best.pt or tokenizer.json was not found. "
+            "Complete at least one pretraining epoch first."
+        )
+
+    checkpoint = torch.load(
+        V2_PRETRAIN_CHECKPOINT, map_location="cpu", weights_only=True
+    )
+    if (
+        checkpoint.get("version") != 3
+        or checkpoint.get("model_type") != "BamboAI-TransformerV2.1"
+    ):
+        raise ValueError("The V2.1 pretraining checkpoint has an unsupported format.")
+
+    tokenizer_sha = sha256_file(V2_TOKENIZER)
+    if checkpoint.get("tokenizer_sha256") != tokenizer_sha:
+        raise ValueError("The V2.1 pretraining checkpoint and tokenizer do not match.")
+
+    tokenizer = BPETokenizer.load(V2_TOKENIZER)
+    config_data = checkpoint.get("model_config")
+    if not isinstance(config_data, dict):
+        raise ValueError("The V2.1 checkpoint is missing model configuration.")
+    config = ModelConfigV2(**config_data)
+    if tokenizer.vocab_size != config.vocab_size:
+        raise ValueError("The V2.1 tokenizer vocabulary is incompatible.")
+
+    model = TransformerV2(config)
+    state = checkpoint.get("model_state_dict")
+    if not isinstance(state, dict):
+        raise ValueError("The V2.1 checkpoint is missing model weights.")
+    model.load_state_dict(state, strict=True)
+    model.eval()
+    return "v2.1_pretraining_preview", model, tokenizer
 
 
 def build_v2_chat_prompt_ids(
@@ -109,6 +149,31 @@ def generate_chat_reply(
             temperature=temperature,
             top_k=min(top_k, 12),
         )
+
+
+    if backend == "v2.1_pretraining_preview":
+        # This is deliberately plain text continuation, not instruction following.
+        context_ids = tokenizer.encode(prompt)[-model.block_size:]
+        if not context_ids:
+            raise ValueError("Prompt produced no tokens for the V2.1 tokenizer.")
+        special = tokenizer.token_to_id
+        blocked_ids = tuple(
+            special[name]
+            for name in ("<pad>", "<unk>", "<bos>", "<user>", "<assistant>", "<end>")
+            if name in special
+        )
+        generated = model.generate(
+            torch.tensor(context_ids, dtype=torch.long),
+            max_new_tokens=max_new_tokens,
+            temperature=temperature,
+            top_k=top_k,
+            eos_id=special.get("<eos>"),
+            additional_special_ids=blocked_ids,
+        )
+        return tokenizer.decode(
+            generated[len(context_ids):].tolist(),
+            skip_special_tokens=True,
+        ).strip()
 
     if backend != "v2.1_sft":
         raise ValueError(f"Unknown BamboAI chat backend: {backend}")
