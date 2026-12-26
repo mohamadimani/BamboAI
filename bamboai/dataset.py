@@ -122,30 +122,57 @@ def clean_wikipedia_text(text: str) -> str:
 def clean_flattened_wikipedia_article(text: str) -> str:
     """Remove flattened Wikipedia footer metadata from an existing article record.
 
-    Older downloaded samples have already had their line breaks flattened.
-    Category and external-link markers remain reliable end-of-article anchors.
-    If a known references/related section appears late before one of those
-    anchors, remove that section too.
+    The downloader flattened section boundaries, so this uses high-confidence
+    navigation/reference markers while preserving ordinary prose such as
+    "منابع غذایی" and scientific terms such as "سرده:".
     """
     text = normalize_persian(text).replace("\n\n", " ").strip()
     if not text:
         return ""
 
+    cut_at = len(text)
+
+    # Category and external-link markers are reliable end-of-article anchors.
     hard_marker = re.search(
         r"(?<!\w)(?:پیوند\s+به\s+بیرون|رده\s*:)",
         text,
     )
-    cut_at = hard_marker.start() if hard_marker is not None else len(text)
+    if hard_marker is not None:
+        cut_at = hard_marker.start()
 
-    # Flattened records may omit category/link markers entirely, so also
-    # recognize a late reference/navigation section on its own.
-    optional_pattern = re.compile(
-        r"(?<!\w)(?:جستارهای وابسته|منابع و مآخذ|منابع|پانویس|"
-        r"یادداشت‌ها|یادداشت|کتاب‌شناسی|مطالعه بیشتر)(?!\w)"
+    # English Wikipedia attribution is an unambiguous bibliography footer.
+    attribution = re.search(r"(?i)(?:منابع\s+)?Wikipedia contributors\b", text)
+    if attribution is not None:
+        candidate = attribution.start()
+        previous_label = re.search(
+            r"(?<!\w)منابع\s*$",
+            text[max(0, candidate - 40):candidate],
+        )
+        if previous_label is not None:
+            candidate = max(0, candidate - 40) + previous_label.start()
+        cut_at = min(cut_at, candidate)
+
+    # These are navigation/gallery/reference section labels in flattened
+    # Wikipedia records. They are only treated as footer markers when late
+    # enough in the article to avoid removing ordinary explanatory prose.
+    navigation_pattern = re.compile(
+        r"(?<!\w)(?:جستارهای وابسته|پانویس|نگارخانه|"
+        r"پیوندهای بیرونی|مطالعه بیشتر|کتاب‌شناسی)(?!\w)"
     )
-    minimum_tail_start = int(len(text) * 0.55)
-    for match in optional_pattern.finditer(text, 0, cut_at):
-        if match.start() >= minimum_tail_start:
+    minimum_navigation_start = int(len(text) * 0.30)
+    for match in navigation_pattern.finditer(text, 0, cut_at):
+        if match.start() >= minimum_navigation_start:
+            cut_at = match.start()
+            break
+
+    # "منابع" on its own is common Persian prose. Only trim it when it
+    # introduces a recognizable citation list near the end of the record.
+    reference_pattern = re.compile(
+        r"(?<!\w)منابع\s+(?=(?:[A-Z][A-Za-z]+[,.:]|https?://|"
+        r"Wikipedia contributors\b))"
+    )
+    for match in reference_pattern.finditer(text, 0, cut_at):
+        if match.start() >= int(len(text) * 0.45):
             cut_at = match.start()
             break
 
@@ -195,9 +222,9 @@ def clean_local_wikipedia_corpus(
         "source_documents": len(source_documents),
         "cleaned_documents": len(cleaned_documents),
         "removed_documents": removed_documents,
-        "source_category_markers": len(re.findall(r"رده\s*:", raw_text)),
+        "source_category_markers": len(re.findall(r"(?<!\w)رده\s*:", raw_text)),
         "cleaned_category_markers": sum(
-            len(re.findall(r"رده\s*:", document))
+            len(re.findall(r"(?<!\w)رده\s*:", document))
             for document in cleaned_documents
         ),
         "source_external_link_markers": len(
