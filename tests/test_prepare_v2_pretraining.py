@@ -58,8 +58,12 @@ class PrepareV2PretrainingTests(unittest.TestCase):
             self.assertEqual(report["records_total"], 12)
             self.assertEqual(report["records_usable"], 12)
             self.assertEqual(
-                report["train_documents"] + report["validation_documents"], 12
+                report["train_documents"] + report["validation_documents"]
+                + report["test_documents"], 12
             )
+            self.assertIn("<eos>", (out / "train.txt").read_text(encoding="utf-8"))
+            self.assertTrue((out / "test.txt").is_file())
+            self.assertTrue((out / "test.jsonl").is_file())
             self.assertTrue((out / "train.txt").is_file())
             self.assertTrue((out / "validation.txt").is_file())
             self.assertTrue((out / "train.jsonl").is_file())
