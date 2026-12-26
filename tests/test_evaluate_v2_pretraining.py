@@ -40,9 +40,11 @@ class EvaluateV2PretrainingTests(unittest.TestCase):
 
     def test_evaluation_returns_all_metrics(self):
         ids = torch.randint(4, 32, (257,))
+        char_lengths = torch.ones(self.model.vocab_size, dtype=torch.long)
+        char_lengths[:4] = 0
         metrics = evaluate_ids(
             self.model, ids, max_tokens=40, batch_size=2,
-            source_character_count=500,
+            token_character_lengths=char_lengths,
         )
         self.assertEqual(metrics["tokens_evaluated"], 40)
         self.assertGreater(metrics["loss"], 0.0)
