@@ -10,6 +10,7 @@ from pathlib import Path
 import torch
 
 from .bpe_tokenizer import BPETokenizer
+from .token_cache import load_or_encode_token_ids
 
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -32,6 +33,13 @@ def evaluate_bigram(
         raise ValueError("Training and validation data need at least two tokens.")
     if vocab_size < 1 or alpha <= 0:
         raise ValueError("vocab_size and alpha must be positive.")
+    if (
+        int(train_ids.min()) < 0
+        or int(validation_ids.min()) < 0
+        or int(train_ids.max()) >= vocab_size
+        or int(validation_ids.max()) >= vocab_size
+    ):
+        raise ValueError("Token IDs must be within the supplied vocabulary.")
 
     counts = torch.zeros((vocab_size, vocab_size), dtype=torch.float64)
     pair_ids = train_ids[:-1] * vocab_size + train_ids[1:]
@@ -62,6 +70,19 @@ def evaluate_bigram(
     }
 
 
+def _tokenization_progress(label: str):
+    def report(current: int, total: int) -> None:
+        if total:
+            percent = current * 100 // total
+            print(
+                f"پیشرفت توکن‌سازی {label}: {percent}% "
+                f"({current:,}/{total:,} کاراکتر)",
+                flush=True,
+            )
+
+    return report
+
+
 def main() -> None:
     parser = argparse.ArgumentParser(
         description="Evaluate a BPE bigram baseline on the Persian corpus."
@@ -82,19 +103,38 @@ def main() -> None:
     if not args.train.is_file() or not args.validation.is_file():
         parser.error("Train/validation files are missing. Prepare the corpus first.")
 
-    tokenizer = BPETokenizer.load(tokenizer_path)
-    train_ids = torch.tensor(
-        tokenizer.encode(args.train.read_text(encoding="utf-8")), dtype=torch.long
-    )
-    validation_ids = torch.tensor(
-        tokenizer.encode(args.validation.read_text(encoding="utf-8")),
-        dtype=torch.long,
-    )
     try:
+        tokenizer = BPETokenizer.load(tokenizer_path)
+        print("در حال آماده‌سازی توکن‌های آموزش...")
+        train_ids, train_cache_hit = load_or_encode_token_ids(
+            args.train,
+            tokenizer,
+            "train",
+            progress_callback=_tokenization_progress("آموزش"),
+        )
+        print(
+            "توکن‌های آموزش از حافظه محلی بارگذاری شدند."
+            if train_cache_hit
+            else "توکن‌های آموزش ساخته و ذخیره شدند."
+        )
+
+        print("در حال آماده‌سازی توکن‌های اعتبارسنجی...")
+        validation_ids, validation_cache_hit = load_or_encode_token_ids(
+            args.validation,
+            tokenizer,
+            "validation",
+            progress_callback=_tokenization_progress("اعتبارسنجی"),
+        )
+        print(
+            "توکن‌های اعتبارسنجی از حافظه محلی بارگذاری شدند."
+            if validation_cache_hit
+            else "توکن‌های اعتبارسنجی ساخته و ذخیره شدند."
+        )
+
         metrics = evaluate_bigram(
             train_ids, validation_ids, tokenizer.vocab_size, alpha=args.alpha
         )
-    except ValueError as exc:
+    except (OSError, UnicodeError, ValueError, RuntimeError) as exc:
         parser.error(str(exc))
 
     args.output.parent.mkdir(parents=True, exist_ok=True)
