@@ -133,7 +133,7 @@ def _read_sft_training_text(path: Path) -> str:
                 contents.append(message["content"])
     if not contents:
         raise ValueError(f"No SFT training message text found in {path}.")
-    return "\\n".join(contents)
+    return "\n".join(contents)
 
 
 def _load_token_ids(
