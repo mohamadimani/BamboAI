@@ -132,19 +132,19 @@ def clean_flattened_wikipedia_article(text: str) -> str:
         return ""
 
     hard_marker = re.search(
-        r"(?<!\S)(?:پیوند\s+به\s+بیرون|رده\s*:)",
+        r"(?<!\w)(?:پیوند\s+به\s+بیرون|رده\s*:)",
         text,
     )
-    if hard_marker is None:
-        return text
+    cut_at = hard_marker.start() if hard_marker is not None else len(text)
 
-    cut_at = hard_marker.start()
+    # Flattened records may omit category/link markers entirely, so also
+    # recognize a late reference/navigation section on its own.
     optional_pattern = re.compile(
-        r"(?<!\S)(?:جستارهای وابسته|منابع و مآخذ|منابع|پانویس|"
-        r"یادداشت‌ها|یادداشت|کتاب‌شناسی|مطالعه بیشتر)(?!\S)"
+        r"(?<!\w)(?:جستارهای وابسته|منابع و مآخذ|منابع|پانویس|"
+        r"یادداشت‌ها|یادداشت|کتاب‌شناسی|مطالعه بیشتر)(?!\w)"
     )
     minimum_tail_start = int(len(text) * 0.55)
-    for match in optional_pattern.finditer(text, 0, hard_marker.start()):
+    for match in optional_pattern.finditer(text, 0, cut_at):
         if match.start() >= minimum_tail_start:
             cut_at = match.start()
             break
@@ -223,6 +223,7 @@ def _read_text_files(directory: Path) -> list[tuple[Path, str]]:
         excluded = {
             "wiki_general_10k.txt",
             "wiki_general_100k.txt",
+            "wiki_general_sample.txt",
         }
         files = [path for path in files if path.name not in excluded]
     elif (directory / "wiki_general_10k.txt").is_file():
