@@ -119,6 +119,7 @@ class BPETokenizer:
         validation_text: str = "",
         num_merges: int = 256,
         max_train_chars: int | None = None,
+        include_chat_tokens: bool = False,
         progress_callback: Callable[[int, int, int], None] | None = None,
     ) -> "BPETokenizer":
         """Train BPE merges; optional sampling limits work without shrinking the alphabet."""
@@ -178,7 +179,7 @@ class BPETokenizer:
             if progress_callback is not None:
                 progress_callback(len(learned_merges), num_merges, best_count)
 
-        vocabulary = list(SPECIAL_TOKENS)
+        vocabulary = list(SPECIAL_TOKENS if include_chat_tokens else BASE_SPECIAL_TOKENS)
         for token in characters:
             if token not in vocabulary:
                 vocabulary.append(token)
