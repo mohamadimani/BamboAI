@@ -16,8 +16,10 @@ from typing import Callable, Iterable
 from .dataset import normalize_persian
 
 
-SPECIAL_TOKENS = ("<pad>", "<unk>", "<bos>", "<eos>")
-TOKENIZER_VERSION = 1
+BASE_SPECIAL_TOKENS = ("<pad>", "<unk>", "<bos>", "<eos>")
+SPECIAL_TOKENS = BASE_SPECIAL_TOKENS + ("<user>", "<assistant>", "<end>")
+TOKENIZER_VERSION = 2
+MAX_BPE_MERGES = 16_384
 _PRETOKEN_PATTERN = re.compile(r" ?[^\s]+|\s+")
 
 
@@ -93,8 +95,8 @@ class BPETokenizer:
         self.vocabulary = list(vocabulary)
         if len(self.vocabulary) != len(set(self.vocabulary)):
             raise ValueError("Vocabulary contains duplicate tokens.")
-        if tuple(self.vocabulary[: len(SPECIAL_TOKENS)]) != SPECIAL_TOKENS:
-            raise ValueError("Vocabulary must start with the required special tokens.")
+        if tuple(self.vocabulary[: len(BASE_SPECIAL_TOKENS)]) != BASE_SPECIAL_TOKENS:
+            raise ValueError("Vocabulary must start with the base special tokens.")
         self.merges = [tuple(pair) for pair in merges]
         if any(
             len(pair) != 2 or not all(isinstance(part, str) for part in pair)
@@ -122,8 +124,8 @@ class BPETokenizer:
         """Train BPE merges; optional sampling limits work without shrinking the alphabet."""
         if not isinstance(train_text, str) or not train_text.strip():
             raise ValueError("Training text cannot be empty.")
-        if not 0 <= num_merges <= 4096:
-            raise ValueError("num_merges must be between 0 and 4096.")
+        if not 0 <= num_merges <= MAX_BPE_MERGES:
+            raise ValueError(f"num_merges must be between 0 and {MAX_BPE_MERGES}.")
         if max_train_chars is not None and (
             not isinstance(max_train_chars, int)
             or isinstance(max_train_chars, bool)
@@ -266,23 +268,48 @@ class BPETokenizer:
         piece_cache: dict[str, tuple[int, ...]] = {}
         last_reported = 0
 
-        for match in _PRETOKEN_PATTERN.finditer(normalized):
-            piece = match.group(0)
-            piece_ids = piece_cache.get(piece)
-            if piece_ids is None:
-                piece_ids = self._encode_piece(piece)
-                piece_cache[piece] = piece_ids
-            encoded.extend(piece_ids)
+        # Reserved markers are encoded atomically when they exist in this
+        # tokenizer. Legacy V1/V2 tokenizers without these markers remain loadable.
+        markers = sorted(
+            (
+                marker for marker in SPECIAL_TOKENS
+                if marker in self.token_to_id
+            ),
+            key=len,
+            reverse=True,
+        )
+        cursor = 0
+        while cursor < total_chars:
+            next_match: tuple[int, str] | None = None
+            for marker in markers:
+                position = normalized.find(marker, cursor)
+                if position >= 0 and (
+                    next_match is None or position < next_match[0]
+                ):
+                    next_match = (position, marker)
 
-            if (
-                progress_callback is not None
-                and (
-                    match.end() - last_reported >= 500_000
-                    or match.end() == total_chars
-                )
+            segment_end = next_match[0] if next_match else total_chars
+            plain = normalized[cursor:segment_end]
+            for match in _PRETOKEN_PATTERN.finditer(plain):
+                piece = match.group(0)
+                piece_ids = piece_cache.get(piece)
+                if piece_ids is None:
+                    piece_ids = self._encode_piece(piece)
+                    piece_cache[piece] = piece_ids
+                encoded.extend(piece_ids)
+
+            if next_match is None:
+                cursor = total_chars
+            else:
+                position, marker = next_match
+                encoded.append(self.token_to_id[marker])
+                cursor = position + len(marker)
+
+            if progress_callback is not None and (
+                cursor - last_reported >= 500_000 or cursor == total_chars
             ):
-                progress_callback(match.end(), total_chars)
-                last_reported = match.end()
+                progress_callback(cursor, total_chars)
+                last_reported = cursor
 
         if progress_callback is not None and total_chars == 0:
             progress_callback(0, 0)
@@ -324,7 +351,8 @@ class BPETokenizer:
         """Load and validate a BPE tokenizer."""
         source = Path(path)
         payload = json.loads(source.read_text(encoding="utf-8"))
-        if payload.get("version") != TOKENIZER_VERSION:
+        version = payload.get("version")
+        if version not in (1, TOKENIZER_VERSION):
             raise ValueError("Unsupported tokenizer file version.")
         if payload.get("type") != "bpe":
             raise ValueError("Unsupported tokenizer type.")
@@ -336,4 +364,6 @@ class BPETokenizer:
             raise ValueError("Tokenizer vocabulary is invalid.")
         if not isinstance(merges, list):
             raise ValueError("Tokenizer merge rules are invalid.")
+        if version == TOKENIZER_VERSION and tuple(vocabulary[: len(SPECIAL_TOKENS)]) != SPECIAL_TOKENS:
+            raise ValueError("Version 2 tokenizer is missing reserved chat markers.")
         return cls(vocabulary, merges)
