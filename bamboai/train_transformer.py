@@ -5,6 +5,7 @@ from __future__ import annotations
 import argparse
 import json
 import random
+import shutil
 from pathlib import Path
 from typing import Any
 
@@ -234,12 +235,22 @@ def main(argv: list[str] | None = None) -> None:
         default=4,
         help="Stop after this many consecutive epochs without validation improvement.",
     )
+    parser.add_argument(
+        "--reset-validation-baseline",
+        action="store_true",
+        help=(
+            "When resuming on a refreshed dataset, keep model weights but "
+            "start a new validation-loss baseline and history."
+        ),
+    )
     args = parser.parse_args(argv)
 
     if args.epochs < 1 or args.steps_per_epoch < 1 or args.patience < 1:
         parser.error("--epochs, --steps-per-epoch and --patience must be positive.")
     if args.learning_rate is not None and args.learning_rate <= 0:
         parser.error("--learning-rate must be positive.")
+    if args.reset_validation_baseline and not args.resume:
+        parser.error("--reset-validation-baseline requires --resume.")
 
     train_path = DATA_DIR / "train.txt"
     validation_path = DATA_DIR / "validation.txt"
@@ -301,6 +312,23 @@ def main(argv: list[str] | None = None) -> None:
             best_validation_loss = float(checkpoint["validation_loss"])
         except (OSError, ValueError, KeyError, RuntimeError) as exc:
             parser.error(f"Cannot safely resume checkpoint: {exc}")
+
+        if args.reset_validation_baseline:
+            backup_paths = (
+                (checkpoint_path, MODEL_DIR / "model_before_corpus_refresh.pt"),
+                (tokenizer_path, MODEL_DIR / "tokenizer_before_corpus_refresh.json"),
+                (history_path, MODEL_DIR / "training_history_before_corpus_refresh.json"),
+            )
+            for source, backup in backup_paths:
+                if source.is_file() and not backup.exists():
+                    shutil.copy2(source, backup)
+            history = []
+            best_validation_loss = float("inf")
+            print(
+                "داده‌ها به‌روزرسانی شده‌اند؛ وزن‌های مدل حفظ می‌شوند، "
+                "اما تاریخچه و معیار اعتبارسنجی از نو آغاز می‌شوند."
+            )
+
         print(
             f"ادامه از مدل ذخیره‌شده؛ بهترین خطای قبلی: "
             f"{best_validation_loss:.4f}"
