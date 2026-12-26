@@ -11,6 +11,17 @@ from pathlib import Path
 
 
 PERSIAN_TRANSLATION = str.maketrans({"ي": "ی", "ى": "ی", "ك": "ک", "ـ": ""})
+WIKIPEDIA_TAIL_SECTIONS = {
+    "جستارهای وابسته",
+    "منابع",
+    "منابع و مآخذ",
+    "پیوند به بیرون",
+    "پانویس",
+    "یادداشت",
+    "یادداشت‌ها",
+    "کتاب‌شناسی",
+    "مطالعه بیشتر",
+}
 
 
 def normalize_persian(text: str) -> str:
@@ -55,17 +66,31 @@ def _remove_nested_markup(text: str, opening: str, closing: str) -> str:
 
 
 def clean_wikipedia_text(text: str) -> str:
-    """Remove common Wikipedia markup while retaining readable article text."""
+    """Remove common Wikipedia markup and non-content tail sections."""
     text = html.unescape(text)
     text = re.sub(r"<!--.*?-->", " ", text, flags=re.DOTALL)
     text = re.sub(r"<ref\b[^>]*/\s*>", " ", text, flags=re.IGNORECASE)
-    text = re.sub(r"<ref\b[^>]*>.*?</ref\s*>", " ", text, flags=re.IGNORECASE | re.DOTALL)
+    text = re.sub(
+        r"<ref\b[^>]*>.*?</ref\s*>",
+        " ",
+        text,
+        flags=re.IGNORECASE | re.DOTALL,
+    )
     text = _remove_nested_markup(text, "{{", "}}")
 
     lines: list[str] = []
     in_table = False
+    heading_pattern = re.compile(r"^(={2,6})\s*(.*?)\s*\1$")
     for line in text.splitlines():
         stripped = line.strip()
+        heading = heading_pattern.match(stripped)
+        if heading:
+            heading_title = re.sub(r"\s+", " ", heading.group(2)).strip()
+            if heading_title in WIKIPEDIA_TAIL_SECTIONS:
+                # These sections are references/navigation rather than article prose.
+                break
+        if re.match(r"^رده\s*:", stripped):
+            continue
         if stripped.startswith("{|"):
             in_table = True
             continue
@@ -86,21 +111,124 @@ def clean_wikipedia_text(text: str) -> str:
     text = re.sub(r"\[\[([^\]]+)\]\]", r"\1", text)
     text = re.sub(r"\[(?:https?://\S+)\s+([^\]]+)\]", r"\1", text)
     text = re.sub(r"<[^>]+>", " ", text)
-    text = re.sub(r"(?m)^\s*(?:={2,6}\s*(.*?)\s*={2,6}|[*#;:]+)\s*$", r"\1", text)
+    text = re.sub(
+        r"(?m)^\s*(?:={2,6}\s*(.*?)\s*={2,6}|[*#;:]+)\s*$",
+        r"\1",
+        text,
+    )
     return normalize_persian(text)
 
 
+def clean_flattened_wikipedia_article(text: str) -> str:
+    """Remove flattened Wikipedia footer metadata from an existing article record.
+
+    Older downloaded samples have already had their line breaks flattened.
+    Category and external-link markers remain reliable end-of-article anchors.
+    If a known references/related section appears late before one of those
+    anchors, remove that section too.
+    """
+    text = normalize_persian(text).replace("\n\n", " ").strip()
+    if not text:
+        return ""
+
+    hard_marker = re.search(
+        r"(?<!\S)(?:پیوند\s+به\s+بیرون|رده\s*:)",
+        text,
+    )
+    if hard_marker is None:
+        return text
+
+    cut_at = hard_marker.start()
+    optional_pattern = re.compile(
+        r"(?<!\S)(?:جستارهای وابسته|منابع و مآخذ|منابع|پانویس|"
+        r"یادداشت‌ها|یادداشت|کتاب‌شناسی|مطالعه بیشتر)(?!\S)"
+    )
+    minimum_tail_start = int(len(text) * 0.55)
+    for match in optional_pattern.finditer(text, 0, hard_marker.start()):
+        if match.start() >= minimum_tail_start:
+            cut_at = match.start()
+            break
+
+    return text[:cut_at].strip()
+
+
+def clean_local_wikipedia_corpus(
+    source_path: str | Path,
+    output_path: str | Path,
+) -> dict[str, int]:
+    """Clean an already-downloaded flattened corpus without modifying its source."""
+    source = Path(source_path)
+    destination = Path(output_path)
+    if not source.is_file():
+        raise FileNotFoundError(f"Raw Wikipedia corpus not found: {source}")
+
+    raw_text = source.read_text(encoding="utf-8-sig")
+    source_documents = [
+        item.strip()
+        for item in re.split(r"\n\s*\n+", raw_text)
+        if item.strip()
+    ]
+
+    cleaned_documents: list[str] = []
+    seen: set[str] = set()
+    removed_documents = 0
+    for document in source_documents:
+        cleaned = clean_flattened_wikipedia_article(document)
+        if len(cleaned) < 120 or cleaned in seen:
+            removed_documents += 1
+            continue
+        seen.add(cleaned)
+        cleaned_documents.append(cleaned)
+
+    if len(cleaned_documents) < 2:
+        raise ValueError("Too few valid articles remain after Wikipedia cleanup.")
+
+    destination.parent.mkdir(parents=True, exist_ok=True)
+    temporary = destination.with_name(destination.name + ".tmp")
+    temporary.write_text(
+        "\n\n".join(cleaned_documents) + "\n",
+        encoding="utf-8",
+    )
+    temporary.replace(destination)
+
+    return {
+        "source_documents": len(source_documents),
+        "cleaned_documents": len(cleaned_documents),
+        "removed_documents": removed_documents,
+        "source_category_markers": len(re.findall(r"رده\s*:", raw_text)),
+        "cleaned_category_markers": sum(
+            len(re.findall(r"رده\s*:", document))
+            for document in cleaned_documents
+        ),
+        "source_external_link_markers": len(
+            re.findall(r"پیوند\s+به\s+بیرون", raw_text)
+        ),
+        "cleaned_external_link_markers": sum(
+            len(re.findall(r"پیوند\s+به\s+بیرون", document))
+            for document in cleaned_documents
+        ),
+    }
+
+
 def _read_text_files(directory: Path) -> list[tuple[Path, str]]:
-    """Read .txt files recursively in a stable order."""
+    """Read .txt files recursively, preferring the cleaned 10k Wikipedia sample."""
     if not directory.exists():
         return []
     if not directory.is_dir():
         raise NotADirectoryError(f"Input path is not a directory: {directory}")
     files = sorted(path for path in directory.rglob("*.txt") if path.is_file())
-    # Prefer the new bounded sample while retaining the older partial download
-    # on disk for recovery; do not silently mix both corpus versions.
-    if (directory / "wiki_general_10k.txt").is_file():
+
+    cleaned_sample = directory / "wiki_general_10k_clean.txt"
+    if cleaned_sample.is_file():
+        excluded = {
+            "wiki_general_10k.txt",
+            "wiki_general_100k.txt",
+        }
+        files = [path for path in files if path.name not in excluded]
+    elif (directory / "wiki_general_10k.txt").is_file():
+        # Keep the older partial 100k file for recovery; do not mix it with the 10k sample.
         files = [path for path in files if path.name != "wiki_general_100k.txt"]
+
     return [(path, path.read_text(encoding="utf-8-sig")) for path in files]
 
 
