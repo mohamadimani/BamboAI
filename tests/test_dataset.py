@@ -68,6 +68,14 @@ class DatasetTests(unittest.TestCase):
         self.assertNotIn("پیوند به بیرون", cleaned)
         self.assertNotIn("رده:", cleaned)
 
+    def test_clean_flattened_article_removes_late_references_without_hard_marker(self) -> None:
+        article_body = "این مقاله متن اصلی و معتبر فارسی درباره یک موضوع است. " * 10
+        raw = article_body + "منابع و مآخذ فهرست منابع و اطلاعات تکمیلی"
+        cleaned = clean_flattened_wikipedia_article(raw)
+        self.assertTrue(cleaned.startswith("این مقاله متن اصلی"))
+        self.assertNotIn("منابع و مآخذ", cleaned)
+        self.assertNotIn("فهرست منابع", cleaned)
+
     def test_clean_local_corpus_preserves_source_and_writes_new_file(self) -> None:
         with tempfile.TemporaryDirectory() as temp_dir:
             root = Path(temp_dir)
@@ -107,6 +115,9 @@ class DatasetTests(unittest.TestCase):
             (extra / "wiki_general_100k.txt").write_text(
                 "نمونه قدیمی\n\nنمونه قدیمی دیگر", encoding="utf-8"
             )
+            (extra / "wiki_general_sample.txt").write_text(
+                "نمونه آلوده قدیمی\n\nنمونه آلوده دیگر", encoding="utf-8"
+            )
 
             stats = prepare_corpus(seed, extra, output, 0.25)
             train = (output / "train.txt").read_text(encoding="utf-8")
@@ -117,6 +128,7 @@ class DatasetTests(unittest.TestCase):
             self.assertIn("متن پاک", combined)
             self.assertNotIn("متن خام", combined)
             self.assertNotIn("نمونه قدیمی", combined)
+            self.assertNotIn("نمونه آلوده", combined)
 
     def test_prepare_corpus_creates_splits_and_stats(self) -> None:
         with tempfile.TemporaryDirectory() as temp_dir:
