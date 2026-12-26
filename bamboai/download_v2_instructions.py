@@ -7,6 +7,7 @@ import hashlib
 import json
 import re
 import time
+from email.utils import parsedate_to_datetime
 from collections import Counter
 from datetime import datetime, timezone
 from pathlib import Path
@@ -28,12 +29,13 @@ LICENSE = "CC-BY-4.0"
 ATTRIBUTION = "mshojaei77 and contributors; persian-gk dataset"
 API_ROOT = "https://datasets-server.huggingface.co"
 PAGE_SIZE = 100
+PAGE_DELAY_SECONDS = 1.5
 MAX_RECORDS = 20_000
 PERSIAN_RE = re.compile(r"[\u0600-\u06ff]")
 
 
-def _get_json(url: str, *, retries: int = 5) -> dict[str, Any]:
-    """Fetch a Hugging Face dataset-server JSON response with bounded retries."""
+def _get_json(url: str, *, retries: int = 8) -> dict[str, Any]:
+    """Fetch a Hugging Face dataset-server JSON response with rate-limit-aware retries."""
     request = Request(
         url,
         headers={"User-Agent": "BamboAI-V2-chat-auditor/1.0", "Accept": "application/json"},
@@ -51,19 +53,33 @@ def _get_json(url: str, *, retries: int = 5) -> dict[str, Any]:
             last_error = exc
             if exc.code not in (429, 500, 502, 503, 504) or attempt + 1 == retries:
                 break
-            retry_after = exc.headers.get("Retry-After")
-            try:
-                delay = min(60, max(1, int(retry_after))) if retry_after else 2 ** attempt
-            except ValueError:
-                delay = 2 ** attempt
+
+            # Respect Retry-After whether the server sends seconds or an HTTP date.
+            retry_after = exc.headers.get("Retry-After") if exc.headers else None
+            delay = min(180, 5 * (2 ** attempt))
+            if retry_after:
+                try:
+                    delay = max(1, int(float(retry_after)))
+                except ValueError:
+                    try:
+                        retry_at = parsedate_to_datetime(retry_after)
+                        if retry_at.tzinfo is None:
+                            retry_at = retry_at.replace(tzinfo=timezone.utc)
+                        delay = max(
+                            1,
+                            int((retry_at - datetime.now(timezone.utc)).total_seconds()),
+                        )
+                    except (TypeError, ValueError, OverflowError):
+                        pass
+            delay = min(180, delay)
         except (URLError, TimeoutError, json.JSONDecodeError, RuntimeError) as exc:
             last_error = exc
             if attempt + 1 == retries:
                 break
-            delay = 2 ** attempt
+            delay = min(180, 2 ** (attempt + 1))
         time.sleep(delay)
 
-    raise RuntimeError(f"Could not retrieve dataset-server response: {last_error}") from last_error
+    raise RuntimeError(f"Could not retrieve dataset-server response after {retries} attempts: {last_error}") from last_error
 
 
 def _find_train_config() -> str:
@@ -320,7 +336,7 @@ def download_conversations(*, limit: int | None = None, force: bool = False) -> 
                     flush=True,
                 )
                 if offset < requested:
-                    time.sleep(0.25)
+                    time.sleep(PAGE_DELAY_SECONDS)
 
             output.flush()
 
