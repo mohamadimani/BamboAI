@@ -203,6 +203,11 @@ def _update_manifest(report: dict[str, Any], config: str, split: str, sha256: st
     if not isinstance(payload, dict) or not isinstance(payload.get("sources"), list):
         raise ValueError("The V2 source manifest has an invalid structure.")
 
+    try:
+        local_path = OUTPUT_PATH.resolve().relative_to(ROOT.resolve()).as_posix()
+    except ValueError:
+        local_path = OUTPUT_PATH.resolve().as_posix()
+
     entry = {
         "source_id": "persian_gk_cleaned",
         "dataset_id": DATASET_ID,
@@ -211,7 +216,7 @@ def _update_manifest(report: dict[str, Any], config: str, split: str, sha256: st
         "attribution": ATTRIBUTION,
         "split_config": config,
         "split": split,
-        "local_path": OUTPUT_PATH.relative_to(ROOT).as_posix(),
+        "local_path": local_path,
         "retrieved_at_utc": datetime.now(timezone.utc).isoformat(),
         "bytes": OUTPUT_PATH.stat().st_size,
         "sha256": sha256,
