@@ -64,6 +64,31 @@ def load_chat_backend() -> tuple[str, Any, BPETokenizer]:
     return "v1_continuation", model, tokenizer
 
 
+def build_v2_chat_prompt_ids(
+    prompt: str,
+    tokenizer: BPETokenizer,
+    *,
+    block_size: int,
+) -> list[int]:
+    """Build a bounded user/assistant prompt with atomic reserved markers."""
+    required = ("<bos>", "<user>", "<assistant>", "<end>")
+    missing = [marker for marker in required if marker not in tokenizer.token_to_id]
+    if missing:
+        raise ValueError(f"The V2.1 tokenizer is missing chat markers: {missing}")
+    available = block_size - 4
+    if available < 1:
+        raise ValueError("V2.1 context length is too small for a chat prompt.")
+    special = tokenizer.token_to_id
+    content_ids = tokenizer.encode(prompt)[-available:]
+    return [
+        special["<bos>"],
+        special["<user>"],
+        *content_ids,
+        special["<end>"],
+        special["<assistant>"],
+    ]
+
+
 def generate_chat_reply(
     prompt: str,
     backend: str,
@@ -88,26 +113,10 @@ def generate_chat_reply(
     if backend != "v2.1_sft":
         raise ValueError(f"Unknown BamboAI chat backend: {backend}")
 
-    required = ("<bos>", "<user>", "<assistant>", "<end>")
-    missing = [marker for marker in required if marker not in tokenizer.token_to_id]
-    if missing:
-        raise ValueError(f"The V2.1 tokenizer is missing chat markers: {missing}")
-
-    content_ids = tokenizer.encode(prompt)
-    reserved_length = 4
-    available = model.block_size - reserved_length
-    if available < 1:
-        raise ValueError("V2.1 context length is too small for a chat prompt.")
-    content_ids = content_ids[-available:]
-
+    prompt_ids = build_v2_chat_prompt_ids(
+        prompt, tokenizer, block_size=model.block_size
+    )
     special = tokenizer.token_to_id
-    prompt_ids = [
-        special["<bos>"],
-        special["<user>"],
-        *content_ids,
-        special["<end>"],
-        special["<assistant>"],
-    ]
     blocked_ids = tuple(
         special[name]
         for name in ("<pad>", "<unk>", "<bos>", "<eos>", "<user>", "<assistant>")
