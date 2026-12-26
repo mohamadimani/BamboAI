@@ -1,11 +1,12 @@
 """A compact byte-free BPE tokenizer for Persian text.
 
-This implementation learns merges from local training text and preserves spaces
-and punctuation while attaching a leading space to each word.
+The encoder uses ranked adjacent-pair merging and memoizes repeated pretokens
+within each encode call. This keeps local corpus tokenization practical.
 """
 
 from __future__ import annotations
 
+import heapq
 import json
 import re
 from collections import Counter
@@ -17,6 +18,7 @@ from .dataset import normalize_persian
 
 SPECIAL_TOKENS = ("<pad>", "<unk>", "<bos>", "<eos>")
 TOKENIZER_VERSION = 1
+_PRETOKEN_PATTERN = re.compile(r" ?[^\s]+|\s+")
 
 
 def _normalize(text: str) -> str:
@@ -25,7 +27,7 @@ def _normalize(text: str) -> str:
 
 
 def _pretokenize(text: str) -> list[str]:
-    return re.findall(r" ?[^\s]+|\s+", _normalize(text))
+    return _PRETOKEN_PATTERN.findall(_normalize(text))
 
 
 def _sample_training_text(text: str, max_chars: int | None) -> str:
@@ -102,6 +104,10 @@ class BPETokenizer:
         self.token_to_id = {
             token: index for index, token in enumerate(self.vocabulary)
         }
+        # The first occurrence is the effective rank, matching BPE training order.
+        self._merge_ranks: dict[tuple[str, str], int] = {}
+        for rank, pair in enumerate(self.merges):
+            self._merge_ranks.setdefault(pair, rank)
 
     @classmethod
     def train(
@@ -189,17 +195,97 @@ class BPETokenizer:
     def unk_id(self) -> int:
         return self.token_to_id["<unk>"]
 
-    def encode(self, text: str) -> list[int]:
-        """Encode text, applying learned merges in their training order."""
+    def _encode_piece(self, piece: str) -> tuple[int, ...]:
+        """Apply the lowest-ranked available merges using a linked-list heap."""
+        symbols = list(piece)
+        size = len(symbols)
+        if size == 0:
+            return ()
+        if size == 1:
+            return (self.token_to_id.get(symbols[0], self.unk_id),)
+
+        previous = [index - 1 for index in range(size)]
+        following = [index + 1 for index in range(size)]
+        following[-1] = -1
+        active = [True] * size
+        candidates: list[tuple[int, int, int]] = []
+
+        def push_pair(left: int, right: int) -> None:
+            if (
+                left >= 0
+                and right >= 0
+                and active[left]
+                and active[right]
+                and following[left] == right
+            ):
+                rank = self._merge_ranks.get((symbols[left], symbols[right]))
+                if rank is not None:
+                    heapq.heappush(candidates, (rank, left, right))
+
+        for index in range(size - 1):
+            push_pair(index, index + 1)
+
+        while candidates:
+            rank, left, right = heapq.heappop(candidates)
+            if (
+                not active[left]
+                or not active[right]
+                or following[left] != right
+                or self._merge_ranks.get((symbols[left], symbols[right])) != rank
+            ):
+                continue
+
+            symbols[left] += symbols[right]
+            active[right] = False
+            successor = following[right]
+            following[left] = successor
+            if successor != -1:
+                previous[successor] = left
+
+            push_pair(previous[left], left)
+            push_pair(left, successor)
+
         encoded: list[int] = []
-        for piece in _pretokenize(text):
-            symbols = list(piece)
-            for pair in self.merges:
-                symbols = _merge_pair(symbols, pair)
-            encoded.extend(
-                self.token_to_id.get(symbol, self.unk_id)
-                for symbol in symbols
-            )
+        index = 0
+        while index != -1:
+            if active[index]:
+                encoded.append(self.token_to_id.get(symbols[index], self.unk_id))
+            index = following[index]
+        return tuple(encoded)
+
+    def encode(
+        self,
+        text: str,
+        *,
+        progress_callback: Callable[[int, int], None] | None = None,
+    ) -> list[int]:
+        """Encode text quickly, memoizing repeated pretokens in this call."""
+        normalized = _normalize(text)
+        total_chars = len(normalized)
+        encoded: list[int] = []
+        piece_cache: dict[str, tuple[int, ...]] = {}
+        last_reported = 0
+
+        for match in _PRETOKEN_PATTERN.finditer(normalized):
+            piece = match.group(0)
+            piece_ids = piece_cache.get(piece)
+            if piece_ids is None:
+                piece_ids = self._encode_piece(piece)
+                piece_cache[piece] = piece_ids
+            encoded.extend(piece_ids)
+
+            if (
+                progress_callback is not None
+                and (
+                    match.end() - last_reported >= 500_000
+                    or match.end() == total_chars
+                )
+            ):
+                progress_callback(match.end(), total_chars)
+                last_reported = match.end()
+
+        if progress_callback is not None and total_chars == 0:
+            progress_callback(0, 0)
         return encoded
 
     def decode(self, token_ids: Iterable[int], *, skip_special_tokens: bool = True) -> str:
