@@ -280,6 +280,7 @@ def _save_checkpoint(
         "tokenizer_sha256": tokenizer_sha256,
         "train_sha256": train_sha256,
         "validation_sha256": validation_sha256,
+        "test_sha256": test_sha256,
         "batch_generator_state": batch_generator.get_state(),
         "torch_rng_state": torch.get_rng_state(),
         "base_learning_rate": base_learning_rate,
@@ -303,9 +304,10 @@ def _restore_checkpoint(
     tokenizer_sha256: str,
     train_sha256: str,
     validation_sha256: str,
+    test_sha256: str,
     batch_generator: torch.Generator,
 ) -> dict[str, Any]:
-    """Restore a V2.1 checkpoint only when model, tokenizer and data match."""
+    """Restore a V2.1 checkpoint only when model, tokenizer and all splits match."""
     if checkpoint.get("version") != 3 or checkpoint.get("model_type") != "BamboAI-TransformerV2.1":
         raise ValueError("Checkpoint is not a supported BamboAI V2.1 run.")
     if checkpoint.get("model_config") != expected_config:
@@ -316,6 +318,8 @@ def _restore_checkpoint(
         raise ValueError("Training data changed since this checkpoint was created.")
     if checkpoint.get("validation_sha256") != validation_sha256:
         raise ValueError("Validation data changed since this checkpoint was created.")
+    if checkpoint.get("test_sha256") != test_sha256:
+        raise ValueError("Test data changed since this checkpoint was created.")
 
     state = checkpoint.get("model_state_dict")
     optimizer_state = checkpoint.get("optimizer_state_dict")
