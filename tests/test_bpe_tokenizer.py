@@ -5,7 +5,7 @@ import tempfile
 import unittest
 from pathlib import Path
 
-from bamboai.bpe_tokenizer import BPETokenizer, _merge_pair, _pretokenize
+from bamboai.bpe_tokenizer import BPETokenizer, _merge_pair, _normalize, _pretokenize
 
 
 class BPETokenizerTests(unittest.TestCase):
@@ -56,9 +56,10 @@ class BPETokenizerTests(unittest.TestCase):
             ]
             self.assertEqual(self.tokenizer.encode(piece), expected)
 
-    def test_encode_reports_progress(self) -> None:
+    def test_encode_reports_progress_for_normalized_text(self) -> None:
         reports: list[tuple[int, int]] = []
         text = "سلام " * 120_000
+        normalized_length = len(_normalize(text))
         encoded = self.tokenizer.encode(
             text,
             progress_callback=lambda current, total: reports.append(
@@ -67,7 +68,10 @@ class BPETokenizerTests(unittest.TestCase):
         )
         self.assertTrue(encoded)
         self.assertTrue(reports)
-        self.assertEqual(reports[-1], (len(text), len(text)))
+        self.assertEqual(
+            reports[-1], (normalized_length, normalized_length)
+        )
+        self.assertLess(normalized_length, len(text))
 
     def test_bounded_sample_keeps_full_alphabet_and_reports_progress(self) -> None:
         progress: list[tuple[int, int, int]] = []
