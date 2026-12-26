@@ -249,7 +249,7 @@ python -m bamboai.evaluate_v2_pretraining --split validation --max-tokens 0 --ba
 python -m bamboai.evaluate_v2_pretraining --split test --max-tokens 0 --batch-size 4
 ```
 
-The report includes token-weighted Loss, Perplexity, Top-1 accuracy, and estimated bits-per-character when the paired JSONL metadata is available. Keep the test split untouched until model selection is complete.
+The report includes token-weighted Loss, Perplexity, Top-1 accuracy, and bits-per-character computed from the decoded character lengths of BPE tokens (special markers are excluded). For a sampled evaluation BPC is labeled estimated; a full split evaluation provides the full-split measure. Keep the test split untouched until model selection is complete.
 
 After V2.1 pretraining is trained and selected, start assistant-only SFT (fresh optimizer; loss only on assistant response tokens and assistant `<end>`):
 
@@ -257,6 +257,13 @@ After V2.1 pretraining is trained and selected, start assistant-only SFT (fresh 
 python -m bamboai.train_v2_sft
 ```
 
-The SFT trainer reads its test split only to record a SHA-256 fingerprint; it does not use test examples for training or checkpoint selection. The fixed 100-prompt manual benchmark and scoring guide are in `evaluation/`.
+The SFT trainer reads its test split only to record a SHA-256 fingerprint; it does not use test examples for training or checkpoint selection. After selecting the SFT checkpoint, evaluate the held-out conversation test split and generate the same fixed 100-prompt Persian benchmark responses:
+
+```powershell
+python -m bamboai.evaluate_v2_sft
+python -m bamboai.evaluate_v2_prompts
+```
+
+Score benchmark responses manually using `evaluation/SCORING.md`. The prompt file hash and generation settings are saved beside the responses so comparisons remain reproducible.
 
 **Important source limitation:** Digiato is heavily technology/news weighted and its declared CC BY-NC-SA 4.0 terms are non-commercial. It is a pilot source, not a sufficient general-purpose corpus and not a basis for a commercial release without separate rights. The Persian-GK SFT dataset is also provisional; heuristic filtering is not factual verification. Add broader sources only after source-level rights, provenance and quality review.
