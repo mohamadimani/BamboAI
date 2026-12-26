@@ -41,6 +41,14 @@ python -m pip install torch --index-url https://download.pytorch.org/whl/cpu
 
 The initial Wikipedia sample is limited to 10,000 documents to keep the first experiment manageable. Download it with \`python -m bamboai.download_corpus\` (use \`--resume\` to continue an interrupted run). The older partial 100k sample is preserved but excluded when the 10k sample exists.
 
+Clean a previously downloaded flattened Wikipedia sample without downloading it again:
+
+\`\`\`powershell
+python -m bamboai.clean_corpus
+\`\`\`
+
+This writes \`datasets/raw/fa/wiki_general_10k_clean.txt\` and preserves the original raw file. When the cleaned file exists, dataset preparation prefers it and excludes the uncleaned 10k and old partial 100k files. The cleaner removes category footers and navigation/reference tails.
+
 Place additional UTF-8 .txt files in \`datasets/raw/fa/\`, then run:
 
 \`\`\`powershell
@@ -67,7 +75,7 @@ To continue training from the existing checkpoint without starting from random w
 python -m bamboai.train_transformer --resume
 \`\`\`
 
-Resume loads the exact tokenizer saved with the checkpoint; it does not retrain BPE or create a new vocabulary. This is required because the embedding rows are tied to the checkpoint's token IDs. It verifies tokenizer and model compatibility before loading the saved weights. Resume uses a lower default learning rate (0.0005), preserves the previous best checkpoint if validation does not improve, and stops after four consecutive epochs without improvement. Use \`--epochs\`, \`--steps-per-epoch\`, \`--learning-rate\` or \`--patience\` to tune the continuation. A run without \`--resume\` starts from scratch and may replace the existing checkpoint.
+Resume loads the exact tokenizer saved with the checkpoint; it does not retrain BPE or create a new vocabulary. This is required because the embedding rows are tied to the checkpoint's token IDs. It verifies tokenizer and model compatibility before loading the saved weights. Resume uses a lower default learning rate (0.0005), preserves the previous best checkpoint if validation does not improve, and stops after four consecutive epochs without improvement. When resuming after changing the corpus, use `--reset-validation-baseline`: it preserves a backup of the old model/tokenizer/history, continues from the old model weights, and starts a fresh validation baseline/history for the refreshed corpus. Use \`--epochs\`, \`--steps-per-epoch\`, \`--learning-rate\` or \`--patience\` to tune the continuation. A run without \`--resume\` starts from scratch and may replace the existing checkpoint.
 
 The BPE Transformer artifacts are saved under \`models/fa_transformer_bpe/\`:
 - \`model.pt\` — model weights and configuration
@@ -126,6 +134,7 @@ BamboAI/
 ├── bamboai/
 │   ├── __init__.py
 │   ├── bpe_tokenizer.py
+│   ├── clean_corpus.py
 │   ├── token_cache.py
 │   ├── cli.py
 │   ├── dataset.py
