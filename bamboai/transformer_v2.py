@@ -55,6 +55,8 @@ class CausalSelfAttentionV2(nn.Module):
         """Run a prefill or single-token decode and return accumulated K/V."""
         q, key, value = self._project(x)
         has_past = past_key_value is not None
+        if has_past and x.shape[1] != 1:
+            raise ValueError("Incremental KV-cache decoding accepts exactly one new token.")
         if has_past:
             past_key, past_value = past_key_value
             key = torch.cat((past_key, key), dim=-2)
