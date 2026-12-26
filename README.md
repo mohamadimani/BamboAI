@@ -267,3 +267,20 @@ python -m bamboai.evaluate_v2_prompts
 Score benchmark responses manually using `evaluation/SCORING.md`. The prompt file hash and generation settings are saved beside the responses so comparisons remain reproducible.
 
 **Important source limitation:** Digiato is heavily technology/news weighted and its declared CC BY-NC-SA 4.0 terms are non-commercial. It is a pilot source, not a sufficient general-purpose corpus and not a basis for a commercial release without separate rights. The Persian-GK SFT dataset is also provisional; heuristic filtering is not factual verification. Add broader sources only after source-level rights, provenance and quality review.
+
+## Compare V2 and V2.1 text generation
+
+Generate continuations from both preserved pretraining checkpoints using the same Persian prompts. The default sampling settings are temperature 0.8, top-k 40, and 100 new tokens:
+
+```powershell
+python -m bamboai.evaluate_shared_generation
+```
+
+The UTF-8 output is written to `models/shared_generation_samples_sampled.txt`, with a reproducibility manifest alongside it. Sampling settings can be changed without editing source code:
+
+```powershell
+python -m bamboai.evaluate_shared_generation --temperature 0.8 --top-k 40 --max-new-tokens 100
+```
+
+Use repeated `--prompt "متن آغازین"` arguments to provide a custom prompt set. This is a qualitative text-continuation check, not an instruction-following or factuality benchmark.
+
