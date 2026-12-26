@@ -144,7 +144,7 @@ To use the BPE Transformer in the Persian browser chat:
 python -m bamboai.web
 \`\`\`
 
-The BPE Transformer is still a text-continuation model. It does not yet understand instructions or reliably answer questions. A separate, reviewed Persian question/answer dataset and supervised fine-tuning stage are required for instruction following.
+The original BPE Transformer is a text-continuation model. The local browser chat now prefers a validated V2.1 SFT checkpoint when one exists; until that checkpoint is trained, it falls back to the legacy V1 continuation model. V2.1 does not become an instruction-following assistant until the supervised fine-tuning stage is completed.
 
 ## Run tests
 
@@ -257,7 +257,7 @@ After V2.1 pretraining is trained and selected, start assistant-only SFT (fresh 
 python -m bamboai.train_v2_sft
 ```
 
-The SFT trainer reads its test split only to record a SHA-256 fingerprint; it does not use test examples for training or checkpoint selection. After selecting the SFT checkpoint, evaluate the held-out conversation test split and generate the same fixed 100-prompt Persian benchmark responses:
+The SFT trainer reads its test split only to record a SHA-256 fingerprint; it does not use test examples for training or checkpoint selection. The local web chat automatically switches to `best_sft.pt` after that checkpoint and its matching V2.1 tokenizer are present; otherwise it safely retains the V1 fallback. After selecting the SFT checkpoint, evaluate the held-out conversation test split and generate the same fixed 100-prompt Persian benchmark responses:
 
 ```powershell
 python -m bamboai.evaluate_v2_sft
