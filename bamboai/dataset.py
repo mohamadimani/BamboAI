@@ -180,8 +180,8 @@ def clean_local_wikipedia_corpus(
         seen.add(cleaned)
         cleaned_documents.append(cleaned)
 
-    if len(cleaned_documents) < 2:
-        raise ValueError("Too few valid articles remain after Wikipedia cleanup.")
+    if not cleaned_documents:
+        raise ValueError("No valid articles remain after Wikipedia cleanup.")
 
     destination.parent.mkdir(parents=True, exist_ok=True)
     temporary = destination.with_name(destination.name + ".tmp")
