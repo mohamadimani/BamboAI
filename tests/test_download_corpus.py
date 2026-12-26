@@ -44,6 +44,32 @@ class CorpusDownloadTests(unittest.TestCase):
         self.assertIn("عنوان اول", docs[0])
         self.assertNotIn("\n", docs[0])
 
+    def test_extract_documents_drops_reference_and_category_sections(self) -> None:
+        body = "این یک متن فارسی معتبر درباره موضوع مقاله است. " * 8
+        payload = {
+            "rows": [
+                {
+                    "row": {
+                        "title": "عنوان مقاله",
+                        "text": (
+                            body
+                            + "\n== جستارهای وابسته ==\nفهرست مرتبط"
+                            + "\n== منابع ==\nمنبع آزمایشی"
+                            + "\n== پیوند به بیرون ==\nhttps://example.com"
+                            + "\nرده:افراد زنده"
+                        ),
+                    }
+                }
+            ]
+        }
+        docs = extract_documents(payload)
+        self.assertEqual(len(docs), 1)
+        self.assertIn("متن فارسی معتبر", docs[0])
+        self.assertNotIn("جستارهای وابسته", docs[0])
+        self.assertNotIn("منبع آزمایشی", docs[0])
+        self.assertNotIn("پیوند به بیرون", docs[0])
+        self.assertNotIn("رده:", docs[0])
+
 
 if __name__ == "__main__":
     unittest.main()
