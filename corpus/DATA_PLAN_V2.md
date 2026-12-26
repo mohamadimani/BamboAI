@@ -1,56 +1,58 @@
 # BamboAI V2 data plan — no Wikipedia
 
-This plan governs the next corpus generation. **No Wikipedia-derived data is allowed in V2.** The current Wikipedia-based files and checkpoints are legacy V1 artifacts and must be preserved for comparison, but must not be mixed into V2 training.
+**Absolute rule:** no Wikipedia-derived records are allowed in V2, directly or through mixed corpora. V1 Wikipedia files and checkpoints remain preserved only for historical comparison. Never mix them into V2.
 
-## Selection rules
+## Selection and audit rules
 
-1. Source must be non-Wikipedia and its origin must be identifiable.
-2. A dataset must have a stated license or explicit permission covering the intended use. A Hugging Face card's license label is a useful starting point, not proof that every upstream source has been relicensed.
-3. Keep source metadata (URL, license, author/provider, retrieval date, checksums) beside every downloaded file.
-4. Inspect samples before training: Persian-language ratio, broken encoding, HTML/boilerplate, duplicates, document length, topic mix, and personal data.
-5. Keep pretraining text, instruction/chat examples, and held-out evaluation data in separate directories. Never mix validation/test records into training.
-6. No external AI APIs, generated model answers, or cloud inference are used to clean, label, or expand the corpus.
+1. Use a named, identifiable publisher/source; do not accept opaque web scrapes or mixed corpora with unclear origin.
+2. Record the dataset card, source owner, license, attribution, retrieval date, file hash, record count, and audit results.
+3. A repository's license label is not legal advice and does not automatically prove that every upstream work is relicensed. Preserve source attribution and do not redistribute material unless its rights permit it.
+4. Inspect the actual downloaded sample locally before admission: Persian-script ratio, encoding, malformed JSON, HTML/boilerplate, exact duplicates, document length, source domains, topic mix, and personal data.
+5. Keep pretraining text, instruction/chat examples, and held-out evaluation conversations separate. Split at the article or conversation level, never at arbitrary lines/messages.
+6. No external AI APIs, generated model answers, cloud inference, or AI-assisted labeling are used in cleaning or training. Downloading source files is the only internet-dependent data step; processing and model execution are local.
+7. Do not mix V1 data, old checkpoints, or validation/test records into V2. V2 tokenizer, model, checkpoints, and reports receive new paths.
 
-## V2 candidate sources
+## Selected V2 sources
 
-### Monolingual pretraining / domain text
+### Pretraining text
 
-| Source | What it provides | Declared terms | V2 decision |
+| Source | Reported contents | Declared terms | Decision |
 |---|---|---|---|
-| [ParsiAI Persian-News](https://huggingface.co/datasets/ParsiAI/Persian-News) | 16,438 scraped news articles, 8 topic classes, with content and labels | Dataset card says Apache-2.0 | **First news pilot**, after sample and attribution/source checks. Use as news text, not as the whole language corpus. |
-| [Persian VOA Corpus 2003–2008](https://mozilladatacollective.com/datasets/cmm27p8oy00auo3073kg3f1gj) | Persian news text with date and headline metadata; about 17 MB | Unlicense on the dataset release | **Small supplementary pilot**; old news, so retain dates and do not treat as current factual knowledge. |
-| [A Corpus of Persian Literary Text](https://zenodo.org/records/7923612) | About 85.3 MB; Persian literary/poetic texts, 9th–21st centuries, with style/century annotations | MIT on Zenodo record | **Supplement only** after inspecting rights of included modern works and removing annotation/metadata from LM text. Poetry must not dominate prose training. |
-| [OpenITI Persian texts](https://openiti.org/documentation/) | Historical Persian texts with metadata; files are available by author/time repository | CC BY-NC-SA 4.0 for OpenITI releases; historical corpus is described as texts dated 1900 or earlier | **Optional, non-commercial supplement only**. Filter Persian records, preserve attribution, and inspect OCR/transcription quality; text quality varies. |
+| [Digiato Persian Pretraining Dataset](https://huggingface.co/datasets/AIgenius1/digiato-persian-pretraining-dataset) | 157,194 Persian technology/news articles; about 401M characters; 61 topic categories; eight JSONL shards, each about 88–99 MB. The dataset card describes HTML/ad/widget removal, duplicate filtering, language checks, live-site spot checks, and 12 audit/fix passes. | CC BY-NC-SA 4.0; the card states the underlying article content belongs to Digiato and the dataset is published for research purposes. | **First pilot.** Download only shard 0001 (about 99 MB), audit it independently, inspect random samples and topic distribution, and keep it for non-commercial research only unless separate permission is obtained. Preserve attribution. Do not download all shards before the pilot passes. |
+| [Persian VOA Corpus 2003–2008](https://mozilladatacollective.com/datasets/cmm27p8oy00auo3073kg3f1gj) | About 17.16 MB of dated Persian news text with original URL and headline metadata. | Unlicense as declared on Mozilla Data Collective. | **Secondary candidate.** Historical news only; verify provenance and sample quality before use. Keep dates and source URLs as metadata, not language-model text. |
+| [A Corpus of Persian Literary Text](https://zenodo.org/records/7923612) | About 85.3 MB, mainly poetry/literary text from the 9th–21st centuries, with style/century annotations. | MIT on the Zenodo record. | **Small style supplement only.** Inspect work-level rights, exclude uncertain modern copyrighted works and annotation columns, and never let poetry dominate general prose. |
+| [OpenITI](https://openiti.org/documentation/) | Historical Arabic/Persian texts and metadata. | OpenITI documentation describes historical works dated 1900 or earlier as public domain; releases also carry project terms/attribution. | **Later optional supplement.** Do not ingest until we have a specific Persian subcollection, documented license/terms, and an OCR quality report. |
 
 ### Conversational / instruction tuning
 
-| Source | What it provides | Declared terms | V2 decision |
+| Source | Reported contents | Declared terms | Decision |
 |---|---|---|---|
-| [Persian General Knowledge — cleaned](https://huggingface.co/datasets/mshojaei77/persian-gk-cleaned) | About 5,897 Persian multi-turn ChatML conversations (2–10 messages), covering programming, heritage, architecture, tourism and general Q&A | CC BY 4.0 | **First SFT pilot**, after manual sample review, deduplication, and splitting by conversation. Keep as a separate instruction dataset. |
+| [Persian General Knowledge — cleaned](https://huggingface.co/datasets/mshojaei77/persian-gk-cleaned) | About 5,897 Persian multi-turn ChatML conversations; 2–10 messages; topics include programming, heritage, architecture, tourism and general Q&A. | CC BY 4.0 as declared by its dataset card. | **First SFT pilot.** Download separately from pretraining. Manually inspect examples, verify source/attribution terms, remove personal or low-quality records, deduplicate, and split by full conversation into train/validation/test. |
 
-## Sources explicitly not used
+## Sources explicitly excluded
 
-- **SLPL/naab as a single merged corpus:** despite its cleaning and MIT label, its documented source mixture includes a 787 MB Persian Wikipedia component, Common Crawl, Telegram and other corpora; it also notes possible personal information. It therefore fails the no-Wikipedia rule and will not be ingested as one combined file.
-- **PersianQuAD / PQuAD / ParSQuAD:** these are based on Wikipedia-derived passages or the SQuAD/Wikipedia source; excluded.
-- **RFE/RL Persian News Text Corpus:** its dataset page explicitly forbids using RFE/RL content to train AI systems; excluded even though it is large and carefully structured.
-- **MirasText full corpus:** the public repository describes articles crawled from 250+ Persian news sites and a 1,000-document sample, but the full corpus is password-gated and its data-use license is not stated clearly in the repository. Do not train on it until the provider confirms permission in writing.
-- **Hamshahri v2:** the University of Tehran page describes 318,000 preprocessed and labeled news documents, but access requires a password by email and the page does not clearly state a training license. Do not train on it until permission and terms are confirmed.
-- **Mixed Persian corpus uploads with unclear per-source provenance:** not accepted solely because a repository labels the aggregate MIT or “cleaned”; inspect source-level licenses and samples first.
-- **LLM-generated synthetic instruction data:** not a first-choice source. Build the first conversational set from traceable, reviewed human-authored material.
+- **Wikipedia and every Wikipedia-derived set:** prohibited for V2, including Persian Wikipedia dumps and SQuAD/PersianQuAD/PQuAD/ParSQuAD-style Wikipedia-based QA.
+- **SLPL/naab as a single merged corpus:** its documented mixture includes Wikipedia, Common Crawl, Telegram and other sources; it fails the no-Wikipedia rule.
+- **DIVAN:** its card explicitly lists Wikipedia among sources and access is restricted to companies/academic research; excluded.
+- **ParsiAI/Persian-News:** the current Hugging Face page reports a dataset-viewer/config error and its README/card is not sufficiently populated to validate the claimed schema and terms; excluded until the owner publishes inspectable files and provenance.
+- **RFE/RL Persian news corpus:** excluded because the dataset page prohibits using the publisher's content to train AI systems.
+- **MirasText and Hamshahri:** do not use until source-level licenses and permission for model training are explicit and verifiable.
+- **Opaque mixed Persian corpora:** a top-level MIT/Apache label is not enough when source components and rights are unclear.
+- **LLM-generated synthetic instruction data:** not used as the initial instruction source; use traceable and reviewable human-authored records first.
 
-## Dataset layout
+## Local V2 layout
 
-- `datasets/raw_v2/fa/pretraining/` — approved non-Wikipedia prose and supplementary literary sources.
-- `datasets/raw_v2/fa/instructions/` — conversation/instruction datasets, stored as structured JSON/JSONL.
-- `datasets/processed_v2/fa/` — normalized, deduplicated and audited splits.
-- `datasets/manifests/v2_sources.json` — source URL, license, retrieval date, checksum, record counts and audit results.
+- \`datasets/raw_v2/fa/pretraining/\` — approved non-Wikipedia source files (retain original JSONL/TXT).
+- \`datasets/raw_v2/fa/instructions/\` — structured ChatML/JSONL conversations.
+- \`datasets/processed_v2/fa/pretraining/\` — normalized, deduplicated article-level train/validation splits.
+- \`datasets/processed_v2/fa/instructions/\` — validated conversation-level train/validation/test splits.
+- \`datasets/manifests/v2_sources.json\` — source URL, license, attribution, retrieval date, SHA-256, record counts and audit output.
+- \`models/fa_transformer_bpe_v2/\` — V2 tokenizer, checkpoints, token cache, and reports. V1 stays untouched.
 
-V1 files under `datasets/raw/fa/`, V1 processed files, and V1 model checkpoints must not be overwritten.
+## Integrated three-priority plan
 
-## Work sequence (run all three priorities as one project)
+1. **Corpus expansion:** run the 99 MB Digiato shard-1 pilot, review the independent audit and random records, then add VOA/literary only if their specific rights and quality pass. Separately import and audit Persian-GK conversations. No raw source enters training automatically.
+2. **Language-model improvement:** build a clean, topic-balanced V2 pretraining text, train a new tokenizer and a separately versioned model. Benchmark controlled parameter/context sizes suitable for the local CPU. Never resume V1 weights with a changed vocabulary or training corpus.
+3. **Conversation training:** create a supervised fine-tuning pipeline for the reviewed ChatML set. Fine-tune a V2 model copy, evaluate exact held-out conversations, and compare with the pretraining-only V2 model.
 
-1. **Corpus expansion:** download small pilots from approved sources, audit them, balance subject categories, and create a reproducible manifest. Do not start with the 130 GB Naab download.
-2. **Language-model improvement:** create a separately versioned V2 model/checkpoint and compare a modest capacity increase and longer context on the audited corpus. Keep V1 weights untouched; do not resume V1 weights with a changed tokenizer or vocabulary.
-3. **Conversation training:** convert the reviewed ChatML records to a local supervised fine-tuning format, split by conversation (not by individual message), and train/evaluate separately from pretraining.
-
-Every source needs a sample-quality report before it is admitted to training. A low validation loss alone is not sufficient; include fixed continuation samples and a small manually reviewed Persian prompt/answer test set.
+Each phase is gated by a sample-quality report. A low validation loss alone is insufficient; every checkpoint is tested with fixed Persian continuation prompts and a manually reviewed instruction set.
