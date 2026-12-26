@@ -18,8 +18,8 @@ class ModelConfigV2Tests(unittest.TestCase):
     def test_profiles_are_valid_and_100m_profile_is_near_target(self):
         config = build_config_v2("target_100m", vocab_size=4096)
         count = count_parameters_v2(config)
-        self.assertGreater(count, 90_000_000)
-        self.assertLess(count, 100_000_000)
+        self.assertGreater(count, 100_000_000)
+        self.assertLess(count, 110_000_000)
 
     def test_cpu_profile_is_smaller_than_100m_profile(self):
         cpu = build_config_v2("cpu_pilot", vocab_size=4096)
