@@ -171,6 +171,7 @@ def prepare_sft_dataset(
     duplicates = 0
     total = 0
     accepted_message_counts: Counter[int] = Counter()
+    accepted_review_flagged = 0
 
     with source.open("r", encoding="utf-8-sig") as stream:
         for line_number, line in enumerate(stream, start=1):
@@ -217,6 +218,8 @@ def prepare_sft_dataset(
             else:
                 accepted.append(record)
                 accepted_message_counts[len(messages)] += 1
+                if review_flags:
+                    accepted_review_flagged += 1
 
     train, validation = _split_by_conversation(
         accepted, validation_ratio, seed
@@ -263,10 +266,7 @@ def prepare_sft_dataset(
         "accepted_records": len(accepted),
         "quarantined_records": len(quarantined),
         "quarantine_reason_counts": dict(hard_reason_counts),
-        "accepted_records_with_review_flags": sum(
-            review_reason_counts.values()
-            for _ in ()
-        ),
+        "accepted_records_with_review_flags": accepted_review_flagged,
         "review_flag_counts": dict(review_reason_counts),
         "train_records": len(train),
         "validation_records": len(validation),
@@ -281,11 +281,6 @@ def prepare_sft_dataset(
         "validation_sha256": sha256_file(destination / "validation.jsonl"),
         "quarantine_sha256": sha256_file(destination / "quarantine.jsonl"),
     }
-    # Count conversations with at least one non-blocking review flag (not flags).
-    report["accepted_records_with_review_flags"] = sum(
-        1 for record in accepted
-        if classify_conversation(record["messages"])[1]
-    )
     report["outputs"] = {
         "train": "train.jsonl",
         "validation": "validation.jsonl",
