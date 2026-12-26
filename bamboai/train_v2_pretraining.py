@@ -253,6 +253,7 @@ def _save_checkpoint(
     tokenizer_sha256: str,
     train_sha256: str,
     validation_sha256: str,
+    test_sha256: str,
     batch_generator: torch.Generator,
     base_learning_rate: float,
     warmup_steps: int,
