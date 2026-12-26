@@ -13,7 +13,6 @@ import torch
 from torch.nn import functional as F
 
 from .bpe_tokenizer import BPETokenizer
-from .dataset import normalize_persian
 from .model_config_v2 import ModelConfigV2
 from .token_cache import load_or_encode_token_ids
 from .transformer_v2 import TransformerV2
@@ -77,7 +76,8 @@ def evaluate_ids(
     *,
     max_tokens: int = DEFAULT_MAX_TOKENS,
     batch_size: int = DEFAULT_BATCH_SIZE,
-    source_character_count: int | None = None,
+    token_character_lengths: torch.Tensor | None = None,
+    special_token_ids: tuple[int, ...] = (0, 1, 2, 3),
     progress: bool = True,
 ) -> dict[str, float | int | str]:
     """Compute token-weighted NLL, perplexity, top-1 accuracy and BPC."""
@@ -91,6 +91,12 @@ def evaluate_ids(
     total_loss = 0.0
     total_correct = 0
     total_tokens = 0
+    text_token_loss = 0.0
+    text_character_count = 0
+    if token_character_lengths is not None:
+        if token_character_lengths.ndim != 1 or token_character_lengths.numel() != model.vocab_size:
+            raise ValueError("Token character-length table must match model vocabulary.")
+        token_character_lengths = token_character_lengths.to(dtype=torch.long)
     lengths = sorted({length for _, length in windows})
     grouped_starts = {
         length: [start for start, size in windows if size == length]
@@ -114,13 +120,22 @@ def evaluate_ids(
             logits = model(inputs)
             flat_logits = logits.reshape(-1, model.vocab_size)
             flat_targets = targets.reshape(-1)
-            total_loss += F.cross_entropy(
-                flat_logits, flat_targets, reduction="sum"
-            ).item()
+            per_token_loss = F.cross_entropy(
+                flat_logits, flat_targets, reduction="none"
+            )
+            total_loss += per_token_loss.sum().item()
             total_correct += int(
                 (flat_logits.argmax(dim=-1) == flat_targets).sum().item()
             )
             total_tokens += flat_targets.numel()
+            if token_character_lengths is not None:
+                text_mask = torch.ones_like(flat_targets, dtype=torch.bool)
+                for special_id in special_token_ids:
+                    text_mask &= flat_targets != special_id
+                text_token_loss += per_token_loss[text_mask].sum().item()
+                text_character_count += int(
+                    token_character_lengths[flat_targets[text_mask]].sum().item()
+                )
             completed_batches += 1
             if progress:
                 interval = max(1, total_batches // 50)
@@ -151,30 +166,14 @@ def evaluate_ids(
             else "evenly_spaced_validation_or_test_sample"
         ),
     }
-    if source_character_count is not None and source_character_count > 0:
-        # Sampled windows are spread over the full split, so this is a corpus-
-        # ratio estimate unless every next-token target was evaluated.
+    if token_character_lengths is not None and text_character_count > 0:
         result["bits_per_character"] = (
-            average_loss * (token_ids.numel() - 1)
-            / source_character_count / math.log(2.0)
+            text_token_loss / text_character_count / math.log(2.0)
         )
-        result["bpc_is_estimated"] = total_tokens < token_ids.numel() - 1
+        result["bpc_is_estimated"] = (
+            total_tokens < token_ids.numel() - 1
+        )
     return result
-
-
-def _source_character_count(path: Path) -> int:
-    """Count normalized source characters from article JSONL, excluding EOS markers."""
-    total = 0
-    with path.open("r", encoding="utf-8") as stream:
-        for line in stream:
-            if not line.strip():
-                continue
-            record = json.loads(line)
-            title = str(record.get("title", "")).strip()
-            body = str(record.get("text", "")).strip()
-            rendered = f"{title}\n\n{body}" if title and not body.startswith(title) else body
-            total += len(normalize_persian(rendered))
-    return total
 
 
 def main(argv: list[str] | None = None) -> None:
@@ -186,8 +185,6 @@ def main(argv: list[str] | None = None) -> None:
     parser.add_argument("--split", choices=("validation", "test"), default="validation")
     parser.add_argument("--validation", type=Path, default=None,
                         help="Optional text split path; overrides the default split file.")
-    parser.add_argument("--metadata-jsonl", type=Path, default=None,
-                        help="Article JSONL used to count source characters for BPC.")
     parser.add_argument("--output", type=Path, default=None)
     parser.add_argument("--max-tokens", type=int, default=DEFAULT_MAX_TOKENS,
                         help="Validation targets to sample; use 0 for the complete split.")
@@ -201,7 +198,6 @@ def main(argv: list[str] | None = None) -> None:
         parser.error("--max-tokens cannot be negative.")
 
     text_path = args.validation or (DATA_DIR / f"{args.split}.txt")
-    metadata_path = args.metadata_jsonl or (DATA_DIR / f"{args.split}.jsonl")
     tokenizer_path = args.tokenizer
     for path in (args.checkpoint, tokenizer_path, text_path):
         if not path.is_file():
@@ -253,15 +249,23 @@ def main(argv: list[str] | None = None) -> None:
             ) if total and (current == total or current % 500_000 < 50_000) else None,
         )
         print("کش توکن‌ها بارگذاری شد." if cache_hit else "توکن‌ها ساخته و ذخیره شدند.")
-        char_count = (
-            _source_character_count(metadata_path)
-            if metadata_path.is_file() else None
+        special_names = {
+            "<pad>", "<unk>", "<bos>", "<eos>", "<user>", "<assistant>", "<end>"
+        }
+        token_character_lengths = torch.tensor(
+            [0 if token in special_names else len(token) for token in tokenizer.vocabulary],
+            dtype=torch.long,
         )
-        if char_count is None:
-            print("هشدار: فایل JSONL برای محاسبه BPC پیدا نشد.")
+        special_token_ids = tuple(
+            tokenizer.token_to_id[token]
+            for token in special_names
+            if token in tokenizer.token_to_id
+        )
         metrics = evaluate_ids(
             model, token_ids, max_tokens=args.max_tokens,
-            batch_size=args.batch_size, source_character_count=char_count,
+            batch_size=args.batch_size,
+            token_character_lengths=token_character_lengths,
+            special_token_ids=special_token_ids,
         )
     except (OSError, ValueError, KeyError, RuntimeError, TypeError, json.JSONDecodeError) as exc:
         parser.error(str(exc))
@@ -275,7 +279,6 @@ def main(argv: list[str] | None = None) -> None:
         "vocab_size": tokenizer.vocab_size,
         "split": args.split,
         "split_token_count": token_ids.numel(),
-        "source_character_count": char_count,
         **metrics,
     }
     output_path = args.output or (
