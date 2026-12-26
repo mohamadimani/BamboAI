@@ -94,6 +94,29 @@ class PrepareV2SFTTests(unittest.TestCase):
         self.assertFalse(set(map(id, train_a)) & set(map(id, test_a)))
         self.assertFalse(set(map(id, validation_a)) & set(map(id, test_a)))
 
+    def test_repeated_first_user_prompts_never_cross_splits(self):
+        records = [
+            {"messages": conversation(f"پرسش مستقل {i}", f"پاسخ {i}")}
+            for i in range(18)
+        ]
+        repeated_a = {"messages": conversation("سؤال تکراری", "پاسخ اول")}
+        repeated_b = {"messages": conversation("سؤال تکراری", "پاسخ دوم")}
+        records.extend([repeated_a, repeated_b])
+        train, validation, test = _split_by_conversation(records, 0.1, 42)
+        memberships = [
+            split_name
+            for split_name, split in (
+                ("train", train), ("validation", validation), ("test", test)
+            )
+            if repeated_a in split or repeated_b in split
+        ]
+        self.assertEqual(len(memberships), 1)
+        selected = {
+            "train": train, "validation": validation, "test": test
+        }[memberships[0]]
+        self.assertIn(repeated_a, selected)
+        self.assertIn(repeated_b, selected)
+
     def test_prepare_keeps_raw_and_writes_train_validation_quarantine(self):
         with tempfile.TemporaryDirectory() as temp_dir:
             root = Path(temp_dir)
