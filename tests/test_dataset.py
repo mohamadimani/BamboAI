@@ -4,7 +4,13 @@ import tempfile
 import unittest
 from pathlib import Path
 
-from bamboai.dataset import clean_wikipedia_text, normalize_persian, prepare_corpus
+from bamboai.dataset import (
+    clean_flattened_wikipedia_article,
+    clean_local_wikipedia_corpus,
+    clean_wikipedia_text,
+    normalize_persian,
+    prepare_corpus,
+)
 
 
 class DatasetTests(unittest.TestCase):
@@ -27,6 +33,90 @@ class DatasetTests(unittest.TestCase):
         self.assertNotIn("منبع", cleaned)
         self.assertNotIn("داده جدول", cleaned)
         self.assertNotIn("رده", cleaned)
+
+    def test_clean_wikipedia_text_drops_reference_tail_sections(self) -> None:
+        raw = (
+            "== عنوان ==\n"
+            "متن اصلی مقاله درباره موضوع مورد بحث.\n"
+            "== جستارهای وابسته ==\n"
+            "فهرست مطالب مرتبط\n"
+            "== منابع ==\n"
+            "منبع شماره یک\n"
+            "== پیوند به بیرون ==\n"
+            "https://example.com\n"
+            "رده:آزمایش"
+        )
+        cleaned = clean_wikipedia_text(raw)
+        self.assertIn("متن اصلی مقاله", cleaned)
+        self.assertNotIn("فهرست مطالب", cleaned)
+        self.assertNotIn("منبع شماره", cleaned)
+        self.assertNotIn("پیوند به بیرون", cleaned)
+        self.assertNotIn("رده:", cleaned)
+
+    def test_clean_flattened_article_removes_trailing_metadata(self) -> None:
+        article_body = "این مقاله متن اصلی و معتبر فارسی درباره یک موضوع است. " * 10
+        raw = (
+            article_body
+            + "جستارهای وابسته فهرست شهرها منابع منبع شماره یک "
+            + "پیوند به بیرون https://example.com "
+            + "رده:افراد زنده رده:زادگان"
+        )
+        cleaned = clean_flattened_wikipedia_article(raw)
+        self.assertTrue(cleaned.startswith("این مقاله متن اصلی"))
+        self.assertNotIn("جستارهای وابسته", cleaned)
+        self.assertNotIn("منبع شماره", cleaned)
+        self.assertNotIn("پیوند به بیرون", cleaned)
+        self.assertNotIn("رده:", cleaned)
+
+    def test_clean_local_corpus_preserves_source_and_writes_new_file(self) -> None:
+        with tempfile.TemporaryDirectory() as temp_dir:
+            root = Path(temp_dir)
+            source = root / "wiki_general_10k.txt"
+            output = root / "wiki_general_10k_clean.txt"
+            article = "متن اصلی مقاله فارسی و مفید است. " * 8
+            source.write_text(
+                article + "رده:افراد زنده\n\n"
+                + article + "رده:افراد زنده",
+                encoding="utf-8",
+            )
+
+            stats = clean_local_wikipedia_corpus(source, output)
+
+            self.assertEqual(stats["source_documents"], 2)
+            self.assertEqual(stats["cleaned_documents"], 1)
+            self.assertEqual(stats["removed_documents"], 1)
+            self.assertEqual(stats["source_category_markers"], 2)
+            self.assertEqual(stats["cleaned_category_markers"], 0)
+            self.assertIn("رده:", source.read_text(encoding="utf-8"))
+            self.assertNotIn("رده:", output.read_text(encoding="utf-8"))
+
+    def test_prepare_corpus_prefers_clean_wikipedia_sample(self) -> None:
+        with tempfile.TemporaryDirectory() as temp_dir:
+            root = Path(temp_dir)
+            seed = root / "seed.txt"
+            extra = root / "raw"
+            output = root / "processed"
+            extra.mkdir()
+            seed.write_text("متن بذر اول\n\nمتن بذر دوم", encoding="utf-8")
+            (extra / "wiki_general_10k.txt").write_text(
+                "متن خام آلوده\n\nمتن خام دیگر", encoding="utf-8"
+            )
+            (extra / "wiki_general_10k_clean.txt").write_text(
+                "متن پاک اول\n\nمتن پاک دوم", encoding="utf-8"
+            )
+            (extra / "wiki_general_100k.txt").write_text(
+                "نمونه قدیمی\n\nنمونه قدیمی دیگر", encoding="utf-8"
+            )
+
+            stats = prepare_corpus(seed, extra, output, 0.25)
+            train = (output / "train.txt").read_text(encoding="utf-8")
+            validation = (output / "validation.txt").read_text(encoding="utf-8")
+            combined = train + validation
+
+            self.assertEqual(stats["source_files"], 2)
+            self.assertIn("متن پاک", combined)
+            self.assertNotIn("متن خام", combined)
+            self.assertNotIn("نمونه قدیمی", combined)
 
     def test_prepare_corpus_creates_splits_and_stats(self) -> None:
         with tempfile.TemporaryDirectory() as temp_dir:
