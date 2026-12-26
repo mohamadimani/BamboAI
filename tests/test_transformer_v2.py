@@ -69,13 +69,24 @@ class TransformerV2Tests(unittest.TestCase):
             second_logits = self.model(second)
         torch.testing.assert_close(first_logits[:, :2], second_logits[:, :2])
 
-    def test_generate_appends_tokens(self):
+    def test_generate_appends_tokens_with_kv_cache(self):
         prompt = torch.tensor([4, 5, 6], dtype=torch.long)
         generated = self.model.generate(
             prompt, max_new_tokens=3, top_k=5
         )
         self.assertEqual(generated.numel(), 6)
         self.assertTrue(torch.equal(generated[:3], prompt))
+
+    def test_incremental_kv_logits_match_full_forward(self):
+        prefix = torch.tensor([[4, 5, 6, 7]], dtype=torch.long)
+        next_token = torch.tensor([[8]], dtype=torch.long)
+        with torch.no_grad():
+            _, cache = self.model.forward_with_cache(prefix)
+            cached_logits, _ = self.model.forward_with_cache(next_token, cache)
+            full_logits = self.model(torch.cat((prefix, next_token), dim=1))
+        torch.testing.assert_close(
+            cached_logits[:, -1], full_logits[:, -1], atol=1e-5, rtol=1e-4
+        )
 
     def test_rejects_context_longer_than_block(self):
         with self.assertRaises(ValueError):
