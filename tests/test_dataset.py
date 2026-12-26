@@ -77,6 +77,24 @@ class DatasetTests(unittest.TestCase):
         self.assertIn("سرده:", cleaned)
         self.assertIn("منابع غذایی", cleaned)
 
+    def test_flattened_cleaner_removes_navigation_from_short_articles(self) -> None:
+        article = "کی هورست شناگر اهل استرالیا است. "
+        text = article + "جستارهای وابسته فهرست شناگران رکورددار المپیک منابع"
+        cleaned = clean_flattened_wikipedia_article(text)
+        self.assertIn("کی هورست", cleaned)
+        self.assertNotIn("جستارهای وابسته", cleaned)
+        self.assertNotIn("فهرست شناگران", cleaned)
+
+    def test_flattened_cleaner_preserves_plain_resource_phrases(self) -> None:
+        text = (
+            "این مقاله درباره منابع غذایی و منابع طبیعی منطقه است. "
+            "اطلاعات منابع انسانی نیز در متن آمده است."
+        )
+        cleaned = clean_flattened_wikipedia_article(text)
+        self.assertIn("منابع غذایی", cleaned)
+        self.assertIn("منابع طبیعی", cleaned)
+        self.assertIn("منابع انسانی", cleaned)
+
     def test_flattened_cleaner_removes_navigation_and_wikipedia_attribution(self) -> None:
         article = "این مقاله متن اصلی و معتبر فارسی درباره یک موضوع است. " * 8
         text = (
