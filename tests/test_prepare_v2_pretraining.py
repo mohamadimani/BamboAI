@@ -17,7 +17,11 @@ from bamboai.prepare_v2_pretraining import (
 def _article(index: int, *, topic: str = "فناوری", text: str | None = None):
     body = text or (
         f"این مقاله شماره {index} درباره فناوری است.\n\n"
-        + (f"متن آموزشی ویژه مقاله {index} درباره رایانه و نرم‌افزار. " * 12)
+        + (" ".join(
+            f"شناسه{index}_{part} موضوع اختصاصی مقاله"
+            for part in range(24)
+        ) + " ") * 4
+        + ("متن آموزشی مفید درباره رایانه و نرم‌افزار. " * 12)
     )
     return {
         "title": f"عنوان مقاله {index}",
