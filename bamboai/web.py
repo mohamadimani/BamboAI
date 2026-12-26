@@ -10,7 +10,7 @@ from threading import Lock
 from typing import Any
 from urllib.parse import urlparse
 
-from .transformer_runtime import generate_continuation, load_model
+from .chat_runtime import generate_chat_reply, load_chat_backend
 from .memory import LocalMemory
 
 
@@ -28,6 +28,7 @@ class BamboAIHandler(BaseHTTPRequestHandler):
     memory = LocalMemory(MEMORY_PATH)
     model = None
     tokenizer = None
+    backend = None
     model_lock = Lock()
     inference_lock = Lock()
 
@@ -35,9 +36,9 @@ class BamboAIHandler(BaseHTTPRequestHandler):
     def _get_model(cls):
         """Load model once per server process, on first chat request."""
         with cls.model_lock:
-            if cls.model is None or cls.tokenizer is None:
-                cls.model, cls.tokenizer = load_model()
-            return cls.model, cls.tokenizer
+            if cls.model is None or cls.tokenizer is None or cls.backend is None:
+                cls.backend, cls.model, cls.tokenizer = load_chat_backend()
+            return cls.backend, cls.model, cls.tokenizer
 
     def _send_bytes(
         self,
@@ -119,15 +120,16 @@ class BamboAIHandler(BaseHTTPRequestHandler):
             return
 
         try:
-            model, tokenizer = self._get_model()
+            backend, model, tokenizer = self._get_model()
             with self.inference_lock:
-                reply = generate_continuation(
+                reply = generate_chat_reply(
                     content,
+                    backend,
                     model,
                     tokenizer,
                     max_new_tokens=160,
                     temperature=0.8,
-                    top_k=8,
+                    top_k=8 if backend == "v1_continuation" else 40,
                 )
             if not reply:
                 reply = "مدل فعلاً ادامه‌ای تولید نکرد. لطفاً عبارت دیگری امتحان کن."
@@ -156,7 +158,8 @@ class BamboAIHandler(BaseHTTPRequestHandler):
             {
                 "saved": True,
                 "reply": reply,
-                "mode": "character_continuation",
+                "mode": backend,
+
             },
         )
 
