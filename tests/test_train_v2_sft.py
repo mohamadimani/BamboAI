@@ -53,8 +53,9 @@ class TrainV2SFTTests(unittest.TestCase):
         first = encode_conversation(self.conversation, self.tokenizer)
         second = encode_conversation(
             [
-                {"role": "user", "content": "پرسش دوم"},
-                {"role": "assistant", "content": "پاسخ دوم"},
+                {"role": "user", "content": "این یک پرسش دوم بسیار طولانی برای آزمون padding است"},
+                {"role": "assistant", "content": "پاسخ دوم طولانی"},
+
             ],
             self.tokenizer,
         )
@@ -65,8 +66,10 @@ class TrainV2SFTTests(unittest.TestCase):
         self.assertEqual(inputs.shape, targets.shape)
         self.assertEqual(targets.shape, masks.shape)
         self.assertEqual(masks.dtype, torch.bool)
-        self.assertTrue((targets[~masks] == self.tokenizer.token_to_id["<pad>"]).any()
-                        or not (~masks).any())
+        assistant_id = self.tokenizer.token_to_id["<assistant>"]
+        self.assertFalse(bool(masks[targets == assistant_id].any()))
+        self.assertTrue((targets == self.tokenizer.token_to_id["<pad>"]).any())
+        self.assertFalse(bool(masks[targets == self.tokenizer.token_to_id["<pad>"]].any()))
 
     def test_assistant_only_loss_ignores_masked_positions(self):
         logits = torch.randn(1, 4, self.tokenizer.vocab_size)
