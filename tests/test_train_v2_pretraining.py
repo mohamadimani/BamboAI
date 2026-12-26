@@ -129,7 +129,7 @@ class TrainV2PretrainingTests(unittest.TestCase):
                 ) + "\\n",
                 encoding="utf-8",
             )
-            self.assertEqual(_read_sft_training_text(path), "پرسش ژ\\nپاسخ")
+            self.assertEqual(_read_sft_training_text(path), "پرسش ژ\nپاسخ")
 
     def test_sample_batch_shapes_and_shift(self):
         inputs, targets = _sample_batch(
