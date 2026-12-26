@@ -51,18 +51,29 @@ This creates \`datasets/processed/fa/train.txt\` and \`validation.txt\`. Documen
 
 ## Train the BPE Transformer
 
+Start a fresh run:
+
 \`\`\`powershell
 python -m bamboai.train_transformer
 \`\`\`
 
-The tokenizer learns 256 BPE merge rules from a deterministic sample of up to 2 million characters, selected across the full training split. Its base alphabet still includes characters from the complete training and validation splits. The Transformer itself is then trained on the full training split, not just the tokenizer sample. Progress is printed periodically during BPE construction.
+The tokenizer learns 256 BPE merge rules from a deterministic sample of up to 2 million characters, selected across the full training split. Its base alphabet still includes characters from the complete training and validation splits. The Transformer itself is trained on the full training split. Token IDs are cached locally under \`models/fa_transformer_bpe/token_cache/\` and reused when the source text and tokenizer are unchanged.
 
-The training command then trains a small decoder-only Transformer from random initialization. It uses causal self-attention to predict the next subword token. The GRU and character-tokenized Transformer experiments remain available as baselines.
+Training uses random batches. A configured epoch is a fixed number of optimizer steps, **not** a full pass through the corpus. The default is 400 steps per epoch, batch size 8 and context length 128. Progress is printed every 100 steps. Validation is sampled during training; the final evaluation command scores the complete validation split.
+
+To continue training from the existing checkpoint without starting from random weights:
+
+\`\`\`powershell
+python -m bamboai.train_transformer --resume
+\`\`\`
+
+Resume verifies that the saved tokenizer and model architecture match the current run. It uses a lower default learning rate (0.0005), preserves the previous best checkpoint if validation does not improve, and stops after four consecutive epochs without improvement. Use \`--epochs\`, \`--steps-per-epoch\`, \`--learning-rate\` or \`--patience\` to tune the continuation. A run without \`--resume\` starts from scratch and may replace the existing checkpoint.
 
 The BPE Transformer artifacts are saved under \`models/fa_transformer_bpe/\`:
 - \`model.pt\` — model weights and configuration
 - \`tokenizer.json\` — BPE vocabulary and merge rules
 - \`training_history.json\` — training and validation loss
+- \`token_cache/\` — cached train and validation token IDs
 
 To run a deterministic evaluation over the full validation split and save loss, perplexity and next-token accuracy:
 
@@ -70,15 +81,15 @@ To run a deterministic evaluation over the full validation split and save loss, 
 python -m bamboai.evaluate_transformer
 \`\`\`
 
-The report is saved to \`models/fa_transformer_bpe/evaluation.json\`. This is a more repeatable language-model metric than judging a few generated samples.
+The report is saved to \`models/fa_transformer_bpe/evaluation.json\`.
 
-To compare the neural model with a simple statistical baseline using the same BPE vocabulary and validation split, run:
+To compare the neural model with a simple statistical baseline using the same cached BPE token IDs, run:
 
 \`\`\`powershell
 python -m bamboai.evaluate_bigram
 \`\`\`
 
-The bigram baseline report is saved to \`models/fa_transformer_bpe/bigram_baseline.json\`. The Transformer should be compared against this score before increasing model size.
+The bigram baseline report is saved to \`models/fa_transformer_bpe/bigram_baseline.json\`. Compare Loss and Perplexity as well as top-1 accuracy before increasing model size.
 
 To test generation in the terminal:
 
@@ -115,6 +126,7 @@ BamboAI/
 ├── bamboai/
 │   ├── __init__.py
 │   ├── bpe_tokenizer.py
+│   ├── token_cache.py
 │   ├── cli.py
 │   ├── dataset.py
 │   ├── download_corpus.py
@@ -135,21 +147,22 @@ BamboAI/
 │   ├── test_bpe_tokenizer.py
 │   ├── test_dataset.py
 │   ├── test_download_corpus.py
+│   ├── test_evaluate_bigram.py
+│   ├── test_train_transformer.py
 │   ├── test_memory.py
 │   ├── test_model.py
-│   ├── test_transformer.py
-│   └── test_tokenizer.py
+│   └── test_transformer.py
 ├── datasets/              # Local raw and processed data; ignored by Git
-├── models/                # Local checkpoints; ignored by Git
+├── models/                # Local checkpoints and token cache; ignored by Git
 ├── main.py
 └── requirements.txt
 \`\`\`
 
 ## Roadmap
 1. Improve the Persian text corpus and tokenizer.
-2. Pretrain and evaluate the small BPE Transformer.
-3. Build a reviewed Persian instruction/question-answer dataset.
-4. Add supervised fine-tuning and evaluate instruction following.
-5. Improve memory, tools and local agent behavior without hosted services.
+2. Pretrain and evaluate the small BPE Transformer against the Bigram baseline.
+3. Benchmark controlled training budgets and model sizes on the local CPU.
+4. Build a reviewed Persian instruction/question-answer dataset.
+5. Add supervised fine-tuning, then improve local memory, tools and agent behavior.
 
 The goal is to understand and own each core component. BamboAI is not expected to match large commercial language models on this hardware.
