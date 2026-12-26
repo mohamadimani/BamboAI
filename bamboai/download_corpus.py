@@ -20,7 +20,7 @@ from urllib.error import HTTPError, URLError
 from urllib.parse import urlencode
 from urllib.request import Request, urlopen
 
-from .dataset import clean_wikipedia_text
+from .dataset import clean_flattened_wikipedia_article, clean_wikipedia_text
 
 
 DATASET_ID = "DibaAi/DiLLM.nano"
@@ -167,6 +167,7 @@ def extract_documents(payload: dict[str, Any]) -> list[str]:
         # Store each article as one logical record so preprocessing can split
         # at article boundaries rather than leaking paragraphs across splits.
         combined = re.sub(r"\s+", " ", combined).strip()
+        combined = clean_flattened_wikipedia_article(combined)
         if len(combined) < 120 or combined in seen:
             continue
 
