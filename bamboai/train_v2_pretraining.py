@@ -152,11 +152,13 @@ def _evaluate(
 def _save_checkpoint(
     path: Path,
     model: TransformerV2,
+    optimizer: torch.optim.Optimizer,
     *,
     config: dict[str, Any],
     epoch: int,
     train_loss: float,
     validation_loss: float,
+    best_validation_loss: float,
     parameter_count: int,
     tokenizer_sha256: str,
 ) -> None:
@@ -164,11 +166,13 @@ def _save_checkpoint(
         "version": 2,
         "model_type": "BamboAI-TransformerV2",
         "model_state_dict": model.state_dict(),
+        "optimizer_state_dict": optimizer.state_dict(),
         "model_config": config,
         **config,
         "epoch": epoch,
         "train_loss": train_loss,
         "validation_loss": validation_loss,
+        "best_validation_loss": best_validation_loss,
         "parameter_count": parameter_count,
         "tokenizer_sha256": tokenizer_sha256,
         "data_source": "Digiato Persian pretraining pilot",
@@ -177,6 +181,37 @@ def _save_checkpoint(
     temporary = path.with_name(path.name + ".tmp")
     torch.save(payload, temporary)
     temporary.replace(path)
+
+
+def _restore_checkpoint(
+    checkpoint: dict[str, Any],
+    model: TransformerV2,
+    optimizer: torch.optim.Optimizer,
+    *,
+    expected_config: dict[str, Any],
+    tokenizer_sha256: str,
+) -> tuple[int, float]:
+    """Restore only a V2 checkpoint with an identical config and tokenizer."""
+    if checkpoint.get("version") != 2 or checkpoint.get("model_type") != "BamboAI-TransformerV2":
+        raise ValueError("The checkpoint is not a supported BamboAI V2 model.")
+    if checkpoint.get("model_config") != expected_config:
+        raise ValueError("Checkpoint architecture does not match the selected V2 profile.")
+    if checkpoint.get("tokenizer_sha256") != tokenizer_sha256:
+        raise ValueError("Checkpoint tokenizer does not match the current V2 tokenizer.")
+    state = checkpoint.get("model_state_dict")
+    if not isinstance(state, dict):
+        raise ValueError("Checkpoint is missing model weights.")
+    model.load_state_dict(state, strict=True)
+    optimizer_state = checkpoint.get("optimizer_state_dict")
+    if isinstance(optimizer_state, dict):
+        optimizer.load_state_dict(optimizer_state)
+    epoch = checkpoint.get("epoch")
+    if not isinstance(epoch, int) or epoch < 1:
+        raise ValueError("Checkpoint epoch is invalid.")
+    best_loss = checkpoint.get("best_validation_loss", checkpoint.get("validation_loss"))
+    if not isinstance(best_loss, (int, float)):
+        raise ValueError("Checkpoint validation loss is invalid.")
+    return epoch, float(best_loss)
 
 
 def main(argv: list[str] | None = None) -> None:
@@ -192,6 +227,11 @@ def main(argv: list[str] | None = None) -> None:
     parser.add_argument("--bpe-max-chars", type=int, default=DEFAULT_BPE_MAX_CHARS)
     parser.add_argument("--threads", type=int, default=4)
     parser.add_argument("--force", action="store_true")
+    parser.add_argument(
+        "--resume",
+        action="store_true",
+        help="Continue from the current V2 checkpoint using its exact tokenizer and architecture.",
+    )
     args = parser.parse_args(argv)
 
     if min(args.epochs, args.steps_per_epoch, args.batch_size, args.threads) < 1:
@@ -200,16 +240,20 @@ def main(argv: list[str] | None = None) -> None:
         parser.error("learning-rate and bpe-max-chars must be positive.")
     if not 0 <= args.bpe_merges <= 4096:
         parser.error("--bpe-merges must be between 0 and 4096.")
+    if args.resume and args.force:
+        parser.error("--resume and --force cannot be used together.")
 
     if not TRAIN_PATH.is_file() or not VALIDATION_PATH.is_file():
         parser.error(
             "V2 pretraining files are missing. Run "
             "python -m bamboai.prepare_v2_pretraining first."
         )
-    if CHECKPOINT_PATH.exists() and not args.force:
+    if args.resume and (not CHECKPOINT_PATH.is_file() or not TOKENIZER_PATH.is_file()):
+        parser.error("--resume requires an existing V2 checkpoint and tokenizer.")
+    if CHECKPOINT_PATH.exists() and not (args.force or args.resume):
         parser.error(
-            f"{CHECKPOINT_PATH} already exists. Use --force only when you intend "
-            "to replace the V2 pilot checkpoint."
+            f"{CHECKPOINT_PATH} already exists. Use --resume to continue training, "
+            "or --force to start a new V2 run."
         )
 
     random.seed(SEED)
@@ -254,8 +298,39 @@ def main(argv: list[str] | None = None) -> None:
     )
     best_validation_loss = float("inf")
     history: list[dict[str, float | int]] = []
+    first_epoch = 1
 
-    for epoch in range(1, args.epochs + 1):
+    if args.resume:
+        try:
+            checkpoint = torch.load(
+                CHECKPOINT_PATH, map_location="cpu", weights_only=True
+            )
+            previous_epoch, best_validation_loss = _restore_checkpoint(
+                checkpoint,
+                model,
+                optimizer,
+                expected_config=config,
+                tokenizer_sha256=tokenizer_sha256,
+            )
+            first_epoch = previous_epoch + 1
+            if HISTORY_PATH.is_file():
+                try:
+                    saved_history = json.loads(HISTORY_PATH.read_text(encoding="utf-8"))
+                    if isinstance(saved_history, list):
+                        history = [
+                            item for item in saved_history
+                            if isinstance(item, dict)
+                        ]
+                except (OSError, json.JSONDecodeError):
+                    history = []
+            print(
+                f"ادامه از epoch {previous_epoch}؛ "
+                f"بهترین validation loss قبلی: {best_validation_loss:.4f}"
+            )
+        except (OSError, ValueError, KeyError, RuntimeError) as exc:
+            parser.error(f"Cannot safely resume V2 checkpoint: {exc}")
+
+    for epoch in range(first_epoch, first_epoch + args.epochs):
         model.train()
         total_loss = 0.0
         started = time.perf_counter()
@@ -306,19 +381,27 @@ def main(argv: list[str] | None = None) -> None:
             f"| زمان={elapsed:.1f}s"
         )
 
-        if validation_loss < best_validation_loss:
+        improved = validation_loss < best_validation_loss
+        if improved:
             best_validation_loss = validation_loss
-            _save_checkpoint(
-                CHECKPOINT_PATH,
-                model,
-                config=config,
-                epoch=epoch,
-                train_loss=train_loss,
-                validation_loss=validation_loss,
-                parameter_count=parameter_count,
-                tokenizer_sha256=tokenizer_sha256,
-            )
-            print("بهترین checkpoint مستقل V2 ذخیره شد.")
+
+        _save_checkpoint(
+            CHECKPOINT_PATH,
+            model,
+            optimizer,
+            config=config,
+            epoch=epoch,
+            train_loss=train_loss,
+            validation_loss=validation_loss,
+            best_validation_loss=best_validation_loss,
+            parameter_count=parameter_count,
+            tokenizer_sha256=tokenizer_sha256,
+        )
+        print(
+            "checkpoint آخرین epoch ذخیره شد."
+            if not improved
+            else "checkpoint مستقل V2 با بهترین معیار جدید ذخیره شد."
+        )
 
     HISTORY_PATH.write_text(
         json.dumps(history, ensure_ascii=False, indent=2) + "\n",
