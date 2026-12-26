@@ -126,7 +126,7 @@ class TrainV2PretrainingTests(unittest.TestCase):
                         {"role": "assistant", "content": "پاسخ"},
                     ], "metadata": {"source": "not tokenizer text"}},
                     ensure_ascii=False,
-                ) + "\\n",
+                ) + "\n",
                 encoding="utf-8",
             )
             self.assertEqual(_read_sft_training_text(path), "پرسش ژ\nپاسخ")
