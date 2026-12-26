@@ -43,7 +43,30 @@ The next corpus and chat-training milestone is tracked in [corpus/DATA_PLAN_V2.m
 
 V2 keeps three datasets separate: (1) monolingual pretraining text, (2) structured instruction/chat records, and (3) held-out evaluation examples. Every source is recorded with its license and provenance, and is sample-audited before training. Do not download the full 130 GB Naab aggregate: its documented source mixture includes Persian Wikipedia.
 
-## Prepare the Persian dataset
+### V2 non-Wikipedia pilot download
+
+The first pretraining pilot is one shard of the cleaned Digiato Persian news corpus. Its published license is CC BY-NC-SA 4.0, so it is limited to non-commercial research under the declared terms and must retain attribution. Do not use it for a commercial product without separate rights. The downloader fetches only one approximately 99 MB shard and writes a local audit and SHA-256 manifest; it does not add the data to training automatically.
+
+\`\`\`powershell
+python -m bamboai.download_v2_corpus
+\`\`\`
+
+Download and audit the separate Persian ChatML instruction pilot (about 5.9k conversations):
+
+\`\`\`powershell
+python -m bamboai.download_v2_instructions
+\`\`\`
+
+To audit files already downloaded without accessing the network:
+
+\`\`\`powershell
+python -m bamboai.download_v2_corpus --audit-only
+python -m bamboai.download_v2_instructions --audit-only
+\`\`\`
+
+Both tools save original/local data and provenance reports only. They do not update train/validation files and do not start training. Manually inspect the reports and samples before building any V2 training split. The ChatML source declares CC BY 4.0; retain attribution and verify source-level rights before redistribution or commercial use.
+
+## Prepare the V1 legacy dataset (Wikipedia; do not use for V2)
 
 The initial Wikipedia sample is limited to 10,000 documents to keep the first experiment manageable. Download it with \`python -m bamboai.download_corpus\` (use \`--resume\` to continue an interrupted run). The older partial 100k sample is preserved but excluded when the 10k sample exists.
 
