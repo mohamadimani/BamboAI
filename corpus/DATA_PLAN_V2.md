@@ -56,3 +56,26 @@
 3. **Conversation training:** create a supervised fine-tuning pipeline for the reviewed ChatML set. Fine-tune a V2 model copy, evaluate exact held-out conversations, and compare with the pretraining-only V2 model.
 
 Each phase is gated by a sample-quality report. A low validation loss alone is insufficient; every checkpoint is tested with fixed Persian continuation prompts and a manually reviewed instruction set.
+
+
+## V2.1 engineering corrections (2026-12-26)
+
+V2.1 is an isolated pipeline revision. The original `processed_v2` files, V2 tokenizer, and V2 checkpoint are preserved; never resume the old checkpoint with the V2.1 tokenizer.
+
+- **Pretraining split:** article-level train/validation/test splits; exact duplicate removal plus conservative 32-bit SimHash candidate filtering; literal atomic `<eos>` marker after each article.
+- **SFT split:** exact duplicate conversations are removed, and records sharing the same normalized first user prompt are grouped into a single split so alternative answers to the same exact prompt do not leak across train/validation/test.
+- **Tokenizer:** V2.1 reserves atomic `<user>`, `<assistant>`, `<end>` and `<eos>`; default 8,192 BPE merges, maximum supported 16,384. Actual vocabulary size depends on training text and must be measured.
+- **Training:** deterministic model initialization and batch RNG, RNG-aware mid-epoch resume, optimizer-state restoration, verified data/tokenizer fingerprints, warmup + cosine schedule, periodic `last.pt` checkpoints and validation-selected `best.pt`.
+- **Evaluation:** fixed validation windows; complete validation and test evaluation; Loss, Perplexity, Top-1 and estimated BPC. BPC is an approximation when evaluated on a sample and must be reported as such.
+- **Architecture:** residual-output initialization is scaled for deeper residual stacks; KV caching accelerates autoregressive generation. RoPE and SwiGLU remain future experiments, not silently mixed into this baseline.
+- **SFT:** a dedicated trainer initializes from the selected V2.1 pretraining weights, creates a fresh AdamW optimizer, and masks loss to assistant response tokens plus the assistant `<end>` marker.
+
+### V2.1 data and model paths
+
+- `datasets/processed_v2_1/fa/pretraining/` — train, validation, test text/JSONL and stats.
+- `datasets/processed_v2_1/fa/instructions/` — grouped train, validation, test, quarantine and quality report.
+- `models/fa_transformer_v2_1/` — new tokenizer, caches, last/best checkpoints and history.
+- `models/fa_transformer_v2_1_sft/` — SFT checkpoints and history.
+- `evaluation/fa_prompts_v2.jsonl` and `evaluation/SCORING.md` — 100 fixed manual prompts and human scoring guide.
+
+The current Digiato sample is intentionally only a technical/news pilot. It is not representative of general Persian language use. Expand data diversity only after checking the rights and provenance of each source; the Digiato terms remain non-commercial under the declared CC BY-NC-SA 4.0 license.
