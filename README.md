@@ -37,6 +37,12 @@ python -m pip install numpy
 python -m pip install torch --index-url https://download.pytorch.org/whl/cpu
 \`\`\`
 
+## V2 data policy (non-Wikipedia)
+
+The next corpus and chat-training milestone is tracked in [corpus/DATA_PLAN_V2.md](corpus/DATA_PLAN_V2.md). **No Wikipedia-derived records are permitted in V2.** The V1 Wikipedia sample is retained only for historical comparison and must not be mixed into V2.
+
+V2 keeps three datasets separate: (1) monolingual pretraining text, (2) structured instruction/chat records, and (3) held-out evaluation examples. Every source is recorded with its license and provenance, and is sample-audited before training. Do not download the full 130 GB Naab aggregate: its documented source mixture includes Persian Wikipedia.
+
 ## Prepare the Persian dataset
 
 The initial Wikipedia sample is limited to 10,000 documents to keep the first experiment manageable. Download it with \`python -m bamboai.download_corpus\` (use \`--resume\` to continue an interrupted run). The older partial 100k sample is preserved but excluded when the 10k sample exists.
@@ -168,10 +174,10 @@ BamboAI/
 \`\`\`
 
 ## Roadmap
-1. Improve the Persian text corpus and tokenizer.
-2. Pretrain and evaluate the small BPE Transformer against the Bigram baseline.
-3. Benchmark controlled training budgets and model sizes on the local CPU.
-4. Build a reviewed Persian instruction/question-answer dataset.
-5. Add supervised fine-tuning, then improve local memory, tools and agent behavior.
+1. Build a clean, audited, non-Wikipedia Persian pretraining corpus with source-level provenance and topic balance.
+2. Train a separately versioned V2 language model; benchmark capacity, context length and training budgets locally while preserving V1.
+3. Prepare a reviewed Persian instruction/chat dataset and train it with supervised fine-tuning.
+4. Evaluate text continuation and conversational behavior with separate held-out tests.
+5. Improve local memory, tools and agent behavior.
 
 The goal is to understand and own each core component. BamboAI is not expected to match large commercial language models on this hardware.
