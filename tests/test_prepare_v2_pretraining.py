@@ -113,6 +113,7 @@ class PrepareV2PretrainingTests(unittest.TestCase):
                 _article(1, text="کوتاه"),
                 _article(2),
                 _article(3),
+                _article(4),
             ]
             raw.write_text(
                 "\n".join(json.dumps(row, ensure_ascii=False) for row in rows) + "\n",
@@ -120,7 +121,7 @@ class PrepareV2PretrainingTests(unittest.TestCase):
             )
             report = prepare_pretraining_corpus(raw, root / "out")
             self.assertEqual(report["articles_under_minimum_length"], 1)
-            self.assertEqual(report["records_usable"], 2)
+            self.assertEqual(report["records_usable"], 3)
 
     def test_refuses_to_overwrite_without_force(self):
         with tempfile.TemporaryDirectory() as temp_dir:
