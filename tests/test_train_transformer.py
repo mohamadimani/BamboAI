@@ -9,6 +9,7 @@ from bamboai.bpe_tokenizer import BPETokenizer
 from bamboai.train_transformer import (
     _load_or_train_tokenizer,
     _model_config,
+    _resume_baseline,
     _validate_resume_checkpoint,
 )
 
@@ -83,6 +84,26 @@ class ResumeCheckpointTests(unittest.TestCase):
 
             self.assertEqual(loaded.vocabulary, self.tokenizer.vocabulary)
             self.assertEqual(loaded.merges, self.tokenizer.merges)
+
+    def test_reset_validation_baseline_clears_old_history_and_best(self) -> None:
+        history = [
+            {"epoch": 20, "train_loss": 3.8, "validation_loss": 3.7}
+        ]
+        new_history, new_best = _resume_baseline(
+            history, 3.7, reset=True
+        )
+        self.assertEqual(new_history, [])
+        self.assertEqual(new_best, float("inf"))
+
+    def test_resume_without_reset_preserves_previous_baseline(self) -> None:
+        history = [
+            {"epoch": 20, "train_loss": 3.8, "validation_loss": 3.7}
+        ]
+        new_history, new_best = _resume_baseline(
+            history, 3.7, reset=False
+        )
+        self.assertEqual(new_history, history)
+        self.assertEqual(new_best, 3.7)
 
     def test_resume_fails_when_saved_tokenizer_is_missing(self) -> None:
         with tempfile.TemporaryDirectory() as temp_dir:
