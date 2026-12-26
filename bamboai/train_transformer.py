@@ -10,6 +10,7 @@ import torch
 from torch import nn
 
 from .bpe_tokenizer import BPETokenizer
+from .token_cache import load_or_encode_token_ids
 from .transformer import CharacterTransformer
 
 
@@ -32,22 +33,38 @@ BPE_TRAIN_MAX_CHARS = 2_000_000
 SEED = 42
 
 
-def _report_bpe_progress(current: int, total: int, best_count: int) -> None:
-    """Print occasional tokenizer progress without flooding the terminal."""
-    if current == 1 or current % 16 == 0 or current == total:
-        print(
-            f"قواعد BPE: {current}/{total} | "
-            f"فراوانی جفت برتر: {best_count:,}",
-            flush=True,
-        )
+def _tokenization_progress(label: str):
+    def report(current: int, total: int) -> None:
+        if total:
+            percent = current * 100 // total
+            print(
+                f"پیشرفت توکن‌سازی {label}: {percent}% "
+                f"({current:,}/{total:,} کاراکتر)",
+                flush=True,
+            )
+
+    return report
 
 
-def _load_ids(path: Path, tokenizer: BPETokenizer) -> torch.Tensor:
-    text = path.read_text(encoding="utf-8")
-    ids = tokenizer.encode(text)
-    if len(ids) < BLOCK_SIZE + 2:
+def _load_ids(
+    path: Path,
+    tokenizer: BPETokenizer,
+    split_name: str,
+) -> torch.Tensor:
+    token_ids, cache_hit = load_or_encode_token_ids(
+        path,
+        tokenizer,
+        split_name,
+        progress_callback=_tokenization_progress(split_name),
+    )
+    print(
+        f"توکن‌های {split_name} از حافظه محلی بارگذاری شدند."
+        if cache_hit
+        else f"توکن‌های {split_name} ساخته و ذخیره شدند."
+    )
+    if token_ids.numel() < BLOCK_SIZE + 2:
         raise ValueError(f"Dataset is too short for Transformer training: {path}")
-    return torch.tensor(ids, dtype=torch.long)
+    return token_ids
 
 
 def _sample_batch(
@@ -117,12 +134,20 @@ def main() -> None:
         validation_text=validation_text,
         num_merges=BPE_MERGES,
         max_train_chars=BPE_TRAIN_MAX_CHARS,
-        progress_callback=_report_bpe_progress,
+        progress_callback=lambda current, total, best: (
+            print(
+                f"قواعد BPE: {current}/{total} | "
+                f"فراوانی جفت برتر: {best:,}",
+                flush=True,
+            )
+            if current == 1 or current % 16 == 0 or current == total
+            else None
+        ),
     )
     print("ساخت توکن‌ساز تمام شد؛ متن کامل برای آموزش مدل رمزگذاری می‌شود.", flush=True)
 
-    train_ids = _load_ids(train_path, tokenizer)
-    validation_ids = _load_ids(validation_path, tokenizer)
+    train_ids = _load_ids(train_path, tokenizer, "train")
+    validation_ids = _load_ids(validation_path, tokenizer, "validation")
 
     model = CharacterTransformer(
         vocab_size=tokenizer.vocab_size,
