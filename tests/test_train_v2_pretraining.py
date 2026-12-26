@@ -51,6 +51,7 @@ class TrainV2PretrainingTests(unittest.TestCase):
             "train_sha256": "train-sha",
             "validation_sha256": "validation-sha",
             "test_sha256": "test-sha",
+            "epoch_finalized": False,
             "batch_generator_state": self.generator.get_state(),
             "torch_rng_state": torch.get_rng_state(),
         }
@@ -78,6 +79,7 @@ class TrainV2PretrainingTests(unittest.TestCase):
         self.assertEqual(restored["step_in_epoch"], 12)
         self.assertEqual(restored["global_step"], 1012)
         self.assertEqual(restored["best_validation_loss"], 1.8)
+        self.assertFalse(restored["epoch_finalized"])
         for key, value in self.model.state_dict().items():
             torch.testing.assert_close(value, original[key])
 
