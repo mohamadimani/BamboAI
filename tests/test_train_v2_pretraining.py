@@ -19,13 +19,8 @@ from bamboai.transformer_v2 import TransformerV2
 class TrainV2PretrainingTests(unittest.TestCase):
     def setUp(self):
         self.config = ModelConfigV2(
-            vocab_size=32,
-            d_model=16,
-            n_heads=4,
-            n_layers=1,
-            block_size=8,
-            dropout=0.0,
-            profile="test",
+            vocab_size=32, d_model=16, n_heads=4, n_layers=1,
+            block_size=8, dropout=0.0, profile="test",
         )
         self.model = TransformerV2(self.config)
         self.optimizer = torch.optim.AdamW(self.model.parameters(), lr=0.001)
@@ -55,6 +50,7 @@ class TrainV2PretrainingTests(unittest.TestCase):
             "tokenizer_sha256": "token-sha",
             "train_sha256": "train-sha",
             "validation_sha256": "validation-sha",
+            "test_sha256": "test-sha",
             "batch_generator_state": self.generator.get_state(),
             "torch_rng_state": torch.get_rng_state(),
         }
@@ -75,6 +71,7 @@ class TrainV2PretrainingTests(unittest.TestCase):
             tokenizer_sha256="token-sha",
             train_sha256="train-sha",
             validation_sha256="validation-sha",
+            test_sha256="test-sha",
             batch_generator=self.generator,
         )
         self.assertEqual(restored["epoch"], 3)
@@ -86,24 +83,21 @@ class TrainV2PretrainingTests(unittest.TestCase):
 
     def test_restore_rejects_tokenizer_or_data_mismatch(self):
         checkpoint = self._checkpoint()
-        with self.assertRaises(ValueError):
-            _restore_checkpoint(
-                checkpoint, self.model, self.optimizer,
-                expected_config=self.config.to_dict(),
-                tokenizer_sha256="wrong",
-                train_sha256="train-sha",
-                validation_sha256="validation-sha",
-                batch_generator=self.generator,
-            )
-        with self.assertRaises(ValueError):
-            _restore_checkpoint(
-                checkpoint, self.model, self.optimizer,
-                expected_config=self.config.to_dict(),
-                tokenizer_sha256="token-sha",
-                train_sha256="changed",
-                validation_sha256="validation-sha",
-                batch_generator=self.generator,
-            )
+        for kwargs in (
+            {"tokenizer_sha256": "wrong", "train_sha256": "train-sha",
+             "validation_sha256": "validation-sha", "test_sha256": "test-sha"},
+            {"tokenizer_sha256": "token-sha", "train_sha256": "changed",
+             "validation_sha256": "validation-sha", "test_sha256": "test-sha"},
+            {"tokenizer_sha256": "token-sha", "train_sha256": "train-sha",
+             "validation_sha256": "validation-sha", "test_sha256": "changed"},
+        ):
+            with self.assertRaises(ValueError):
+                _restore_checkpoint(
+                    checkpoint, self.model, self.optimizer,
+                    expected_config=self.config.to_dict(),
+                    batch_generator=self.generator,
+                    **kwargs,
+                )
 
     def test_sampling_continues_from_saved_generator_state(self):
         ids = torch.arange(100, dtype=torch.long)
@@ -117,9 +111,8 @@ class TrainV2PretrainingTests(unittest.TestCase):
         torch.testing.assert_close(actual[1], expected[1])
 
     def test_sample_batch_shapes_and_shift(self):
-        ids = torch.arange(100, dtype=torch.long)
         inputs, targets = _sample_batch(
-            ids, batch_size=3, block_size=12, generator=self.generator
+            torch.arange(100), 3, 12, generator=self.generator
         )
         self.assertEqual(tuple(inputs.shape), (3, 12))
         self.assertEqual(tuple(targets.shape), (3, 12))
@@ -127,7 +120,7 @@ class TrainV2PretrainingTests(unittest.TestCase):
 
     def test_sample_batch_rejects_too_short_data(self):
         with self.assertRaises(ValueError):
-            _sample_batch(torch.arange(10), batch_size=2, block_size=12)
+            _sample_batch(torch.arange(10), 2, 12)
 
     def test_validation_sampling_is_deterministic(self):
         ids = torch.randint(4, 32, (257,))
