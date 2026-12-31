@@ -282,15 +282,16 @@ class BPETokenizer:
             key=len,
             reverse=True,
         )
+        # One pass over the text finds all markers; searching again for every
+        # marker after each segment is quadratic on large corpora.
+        found = (
+            re.finditer("|".join(map(re.escape, markers)), normalized)
+            if markers else iter(())
+        )
         cursor = 0
         while cursor < total_chars:
-            next_match: tuple[int, str] | None = None
-            for marker in markers:
-                position = normalized.find(marker, cursor)
-                if position >= 0 and (
-                    next_match is None or position < next_match[0]
-                ):
-                    next_match = (position, marker)
+            match_ = next(found, None)
+            next_match = (match_.start(), match_.group(0)) if match_ else None
 
             segment_end = next_match[0] if next_match else total_chars
             plain = normalized[cursor:segment_end]
